@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1210 432" width="1210" height="432" role="img" aria-labelledby="title desc">
+  <title id="title">Horizon RA-4 print response</title>
+  <desc id="desc">Nine equal-channel inputs printed at three contrast settings. The midpoint stays at sRGB 118 in each channel. The shadows are cooler and the highlights warmer.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; fill: #172931; }
+    .label { font-size: 18px; font-weight: 650; }
+    .values { font-size: 14px; font-family: Menlo, 'DejaVu Sans Mono', monospace; text-anchor: middle; }
+    .axis { font-size: 16px; font-weight: 550; fill: #42565d; text-anchor: middle; }
+  </style>
+  <rect width="1210" height="432" rx="12" fill="#f5f7f6"/>
+  <text x="30" y="37" font-size="24" font-weight="700">Horizon RA-4</text>
+  <text x="30" y="64" font-size="17" fill="#394b50">Equal red, green and blue inputs after grading. Values under each swatch show 8-bit sRGB output.</text>
+  <text x="30" y="102" class="label">Input</text>
+  <text x="192" y="102" class="axis">0.000</text>
+  <text x="309" y="102" class="axis">0.125</text>
+  <text x="426" y="102" class="axis">0.250</text>
+  <text x="543" y="102" class="axis">0.375</text>
+  <text x="660" y="102" class="axis">0.500</text>
+  <text x="777" y="102" class="axis">0.625</text>
+  <text x="894" y="102" class="axis">0.750</text>
+  <text x="1011" y="102" class="axis">0.875</text>
+  <text x="1128" y="102" class="axis">1.000</text>
+  <text x="30" y="156" class="label">Calmer</text>
+  <rect x="137" y="119" width="110" height="60" rx="3" fill="#0b1010" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="192" y="200" class="values">11/16/16</text>
+  <rect x="254" y="119" width="110" height="60" rx="3" fill="#131919" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="309" y="200" class="values">19/25/25</text>
+  <rect x="371" y="119" width="110" height="60" rx="3" fill="#232a29" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="426" y="200" class="values">35/42/41</text>
+  <rect x="488" y="119" width="110" height="60" rx="3" fill="#424746" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="543" y="200" class="values">66/71/70</text>
+  <rect x="605" y="119" width="110" height="60" rx="3" fill="#767676" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="660" y="200" class="values">118/118/118</text>
+  <rect x="722" y="119" width="110" height="60" rx="3" fill="#b0aaa3" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="777" y="200" class="values">176/170/163</text>
+  <rect x="839" y="119" width="110" height="60" rx="3" fill="#dcd5c8" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="894" y="200" class="values">220/213/200</text>
+  <rect x="956" y="119" width="110" height="60" rx="3" fill="#f4eae0" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="1011" y="200" class="values">244/234/224</text>
+  <rect x="1073" y="119" width="110" height="60" rx="3" fill="#f8f7f4" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="1128" y="200" class="values">248/247/244</text>
+  <text x="30" y="257" class="label">Normal</text>
+  <rect x="137" y="220" width="110" height="60" rx="3" fill="#090d0e" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="192" y="301" class="values">9/13/14</text>
+  <rect x="254" y="220" width="110" height="60" rx="3" fill="#0e1414" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="309" y="301" class="values">14/20/20</text>
+  <rect x="371" y="220" width="110" height="60" rx="3" fill="#1c2322" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="426" y="301" class="values">28/35/34</text>
+  <rect x="488" y="220" width="110" height="60" rx="3" fill="#3b4140" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="543" y="301" class="values">59/65/64</text>
+  <rect x="605" y="220" width="110" height="60" rx="3" fill="#767676" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="660" y="301" class="values">118/118/118</text>
+  <rect x="722" y="220" width="110" height="60" rx="3" fill="#b9b1a9" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="777" y="301" class="values">185/177/169</text>
+  <rect x="839" y="220" width="110" height="60" rx="3" fill="#e2dcd5" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="894" y="301" class="values">226/220/213</text>
+  <rect x="956" y="220" width="110" height="60" rx="3" fill="#f7f4e9" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="1011" y="301" class="values">247/244/233</text>
+  <rect x="1073" y="220" width="110" height="60" rx="3" fill="#f8f8f7" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="1128" y="301" class="values">248/248/247</text>
+  <text x="30" y="358" class="label">Punchier</text>
+  <rect x="137" y="321" width="110" height="60" rx="3" fill="#080b0c" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="192" y="402" class="values">8/11/12</text>
+  <rect x="254" y="321" width="110" height="60" rx="3" fill="#0b1010" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="309" y="402" class="values">11/16/16</text>
+  <rect x="371" y="321" width="110" height="60" rx="3" fill="#171d1d" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="426" y="402" class="values">23/29/29</text>
+  <rect x="488" y="321" width="110" height="60" rx="3" fill="#353c3b" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="543" y="402" class="values">53/60/59</text>
+  <rect x="605" y="321" width="110" height="60" rx="3" fill="#767676" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="660" y="402" class="values">118/118/118</text>
+  <rect x="722" y="321" width="110" height="60" rx="3" fill="#c2b9b0" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="777" y="402" class="values">194/185/176</text>
+  <rect x="839" y="321" width="110" height="60" rx="3" fill="#ece2db" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="894" y="402" class="values">236/226/219</text>
+  <rect x="956" y="321" width="110" height="60" rx="3" fill="#f8f7f4" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="1011" y="402" class="values">248/247/244</text>
+  <rect x="1073" y="321" width="110" height="60" rx="3" fill="#f8f8f8" stroke="#13292d" stroke-opacity=".16"/>
+  <text x="1128" y="402" class="values">248/248/248</text>
+</svg>

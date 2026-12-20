@@ -1,69 +1,60 @@
-import Accelerate
 import Foundation
 
-/// A 3D print-emulation LUT in .cube form, applied to the Cineon master.
-///
-/// This is the industry path a colourist uses: export Cineon log, then grade
-/// through a film print LUT. Our master IS Cineon log -- code/1023, which is
-/// exactly the "floating point 0.0-1.0" these LUTs declare as their input -- so
-/// it drops in with no conversion. The Kodak 2383 files ship in Resources/luts.
-///
-/// It TERMINATES the pipeline, in the same position as the ICC and the built-in
-/// RA-4 curve: the per-frame levels stretch runs first and this supplies the
-/// transfer. All three terminators consume the same stretched master, which is
-/// what makes them directly comparable.
+/// A red-fastest 3D print LUT. Each channel can have a distinct input domain.
 struct PrintLUT: Sendable {
     let size: Int
-    /// size^3 * 3 floats, red varying fastest -- the .cube convention.
     let data: [Float]
     let name: String
-    let domainMin: Float, domainMax: Float
-
-    // MARK: - Parse
+    let domainMin: SIMD3<Float>
+    let domainMax: SIMD3<Float>
+    private let scale: SIMD3<Float>
 
     static func load(_ url: URL) throws -> PrintLUT {
         let text = try String(contentsOf: url, encoding: .utf8)
+        let name = url.lastPathComponent
         var grid = 0
-        var lo: Float = 0, hi: Float = 1
-        var vals: [Float] = []
-        vals.reserveCapacity(35937 * 3)
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            // .whitespacesAndNewlines, not .whitespaces: a CRLF file leaves \r on
-            // every line, which .whitespaces does not strip, so "LUT_3D_SIZE\r"
-            // matched nothing and every such .cube was rejected as malformed.
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty || line.hasPrefix("#") { continue }
-            let f = line.split(separator: " ", omittingEmptySubsequences: true)
-            switch f[0].uppercased() {
+        var low = SIMD3<Float>.zero, high = SIMD3<Float>(repeating: 1)
+        var values: [Float] = []
+        for (index, raw) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
+            let line = raw.drop(while: { $0 == "\u{feff}" }).prefix { $0 != "#" }
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard let key = fields.first?.uppercased() else { continue }
+            let invalid = Err("\(name) has an invalid entry on line \(index + 1)")
+            func number(_ field: Substring) throws -> Float {
+                guard let v = Float(field), v.isFinite else { throw invalid }
+                return v
+            }
+            switch key {
+            case "TITLE": continue
+            case "LUT_1D_SIZE", "LUT_1D_INPUT_RANGE":
+                throw Err("\(name) includes a 1D LUT. Choose a 3D print LUT.")
             case "LUT_3D_SIZE":
-                grid = f.count > 1 ? Int(f[1]) ?? 0 : 0
-            case "LUT_3D_INPUT_RANGE", "DOMAIN_MIN", "DOMAIN_MAX":
-                // DOMAIN_MIN/MAX are one triplet each; INPUT_RANGE is lo hi.
-                if f[0].uppercased() == "LUT_3D_INPUT_RANGE", f.count > 2 {
-                    lo = Float(f[1]) ?? 0; hi = Float(f[2]) ?? 1
-                } else if f[0].uppercased() == "DOMAIN_MIN", f.count > 1 {
-                    lo = Float(f[1]) ?? 0
-                } else if f.count > 1 {
-                    hi = Float(f[1]) ?? 1
-                }
-            case "TITLE", "LUT_1D_SIZE", "LUT_1D_INPUT_RANGE":
-                if f[0].uppercased() == "LUT_1D_SIZE" {
-                    throw Err("\(url.lastPathComponent) is a 1D LUT; a 3D print LUT is expected")
-                }
+                guard grid == 0, fields.count == 2, let n = Int(fields[1]), n > 1,
+                      n <= (Int.max / 3) / n / n else { throw invalid }
+                grid = n
+            case "LUT_3D_INPUT_RANGE":
+                guard fields.count == 3 else { throw invalid }
+                low = SIMD3(repeating: try number(fields[1]))
+                high = SIMD3(repeating: try number(fields[2]))
+            case "DOMAIN_MIN", "DOMAIN_MAX":
+                guard fields.count == 4 else { throw invalid }
+                let domain = try SIMD3(number(fields[1]), number(fields[2]), number(fields[3]))
+                if key == "DOMAIN_MIN" { low = domain } else { high = domain }
             default:
-                guard f.count >= 3, let r = Float(f[0]), let g = Float(f[1]), let b = Float(f[2])
-                else { continue }
-                vals.append(r); vals.append(g); vals.append(b)
+                guard fields.count == 3 else { throw invalid }
+                for field in fields { values.append(try number(field)) }
             }
         }
-        guard grid > 1 else { throw Err("\(url.lastPathComponent): no LUT_3D_SIZE") }
-        guard vals.count == grid * grid * grid * 3 else {
-            throw Err("\(url.lastPathComponent): expected \(grid * grid * grid) entries, got \(vals.count / 3)")
+        guard grid > 1 else { throw Err("\(name) is missing LUT_3D_SIZE") }
+        guard values.count == grid * grid * grid * 3 else {
+            throw Err("\(name) needs \(grid * grid * grid) entries. Found \(values.count / 3).")
         }
-        guard hi > lo else { throw Err("\(url.lastPathComponent): bad input range") }
-        return PrintLUT(size: grid, data: vals,
-                        name: url.deletingPathExtension().lastPathComponent,
-                        domainMin: lo, domainMax: hi)
+        let scale = SIMD3<Float>(repeating: Float(grid - 1)) / (high - low)
+        guard (0..<3).allSatisfy({ scale[$0].isFinite && scale[$0] > 0 }) else {
+            throw Err("\(name) has an invalid channel input range")
+        }
+        return PrintLUT(size: grid, data: values, name: url.deletingPathExtension().lastPathComponent,
+                        domainMin: low, domainMax: high, scale: scale)
     }
 
     // MARK: - Apply
@@ -71,13 +62,15 @@ struct PrintLUT: Sendable {
     /// Trilinear interpolation. One sample, three normalised log inputs.
     @inline(__always)
     func sample(_ rIn: Float, _ gIn: Float, _ bIn: Float) -> (Float, Float, Float) {
-        let n = size - 1, scale = Float(n) / (domainMax - domainMin)
-        func axis(_ v: Float) -> (Int, Int, Float) {
-            let t = min(max((v - domainMin) * scale, 0), Float(n))
+        let n = size - 1
+        func axis(_ value: Float, _ c: Int) -> (Int, Int, Float) {
+            let t = min(max((value - domainMin[c]) * scale[c], 0), Float(n))
             let i = min(Int(t), n - 1)
-            return (i, min(i + 1, n), t - Float(i))
+            return (i, i + 1, t - Float(i))
         }
-        let (r0, r1, fr) = axis(rIn), (g0, g1, fg) = axis(gIn), (b0, b1, fb) = axis(bIn)
+        let (r0, r1, fr) = axis(rIn, 0)
+        let (g0, g1, fg) = axis(gIn, 1)
+        let (b0, b1, fb) = axis(bIn, 2)
         // .cube order: red fastest, then green, then blue.
         @inline(__always) func at(_ ri: Int, _ gi: Int, _ bi: Int) -> (Float, Float, Float) {
             let o = ((bi * size + gi) * size + ri) * 3
@@ -94,17 +87,10 @@ struct PrintLUT: Sendable {
         return mix(mix(c00, c10, fg), mix(c01, c11, fg), fb)
     }
 
-    /// These LUTs output Rec.709 at gamma 2.4 (stated in the file header), not
-    /// sRGB. Showing 2.4-encoded data as sRGB lifts it, because v^2.2 > v^2.4 --
-    /// washed shadows. Linearise at 2.4 and re-encode for the actual display.
+    /// Horizon expects print LUTs authored for gamma 2.4 display output.
+    /// Convert that signal to sRGB for the screen and exported files.
     @inline(__always)
     static func toSRGB(_ v: Float) -> Float {
-        // The .cube outputs are gamma 2.4 encoded, so decode to linear before
-        // re-encoding to sRGB. Pure 2.4, not the sRGB curve -- that is what the
-        // Rec.709 LUTs in Resources are authored against.
-        // Double, not the Float overload: powf in single precision differs by
-        // one code value here, and this path was bit-exact before. The Float
-        // overload exists for the ICC transform, which is Float end to end.
         let lin = powf(min(max(v, 0), 1), 2.4)
         return Float(Paper.srgbEncode(Double(lin)))
     }

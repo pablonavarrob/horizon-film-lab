@@ -1,23 +1,6 @@
 import CoreGraphics
 import SwiftUI
 
-// ============================== DEV-SCOPE ==============================
-// The density trace under the stage.
-//
-// The idiom is the reference scanner's own CCD Data Display (service manual
-// 0343): black ground, hairline trace, one cursor, nothing else in the plot
-// area. What it drops is everything around that -- grid, axis numbers, cursor
-// readouts, frame. A histogram is a SHAPE, legible without a single label.
-//
-// It reads the RENDERED PREVIEW, not the master, so it is by construction what
-// is on screen.
-//
-// TO REMOVE: grep DEV-SCOPE. Spread across five files now -- this one, the
-// `scopes`/`parade` properties and the scope mode on the store, the rows in
-// ContentView, `midGreyFraction` on Master and the CLI's scope flags -- so treat
-// the grep as the list rather than trusting a count.
-// =======================================================================
-
 /// 256 bins per channel, already normalised to 0...1 for drawing.
 struct Scopes: Equatable {
     var r: [Float]
@@ -69,24 +52,10 @@ struct Scopes: Equatable {
     }
 }
 
-/// An RGB parade: the three channels side by side, each column of the frame
-/// plotted as a vertical smear of the values it contains.
-///
-/// What it shows that a histogram cannot is WHERE. A histogram says a frame has
-/// blocked shadows; a parade says they are all down the left edge. And because
-/// the three panels share one vertical scale, a cast reads as one channel simply
-/// sitting higher than the others across the whole width -- which is the fastest
-/// way there is to see it.
-///
-/// Pre-rendered as a single image: three 96-wide panels in one 288x96 bitmap, so
-/// the whole thing is one draw call rather than 27648 cells.
+/// The RGB parade plots pixel values against horizontal position in the frame.
+/// All three panels share the same scales. Draw them as a single RGBA bitmap.
 struct Parade: Equatable {
     let image: CGImage
-    /// 4x the cells of the first version, and every pixel sampled rather than
-    /// one in four. The blotchiness was not cell SIZE, it was counting noise:
-    /// 96x96x3 cells fed from a quarter of the pixels averages nine samples a
-    /// cell, and nine is visibly Poisson. This is ~28 a cell at four times the
-    /// resolution.
     static let cellsX = 192, cellsY = 192
 
     static func of(_ img: CGImage, mask: Invert.Border?) -> Parade? {
@@ -111,11 +80,8 @@ struct Parade: Equatable {
                 }
             }
         }
-        // Smooth ALONG THE VALUE AXIS only. The value axis is continuous -- a
-        // tone either side of a bin is the same tone -- so a 1-2-1 there removes
-        // the counting noise without touching real structure. Across the column
-        // axis it would be a lie: neighbouring columns are different places in
-        // the picture and must not bleed into each other.
+        // Smooth the value axis with a 1-2-1 kernel, keeping adjacent
+        // columns independent so each preserves its position in the frame.
         var sm = acc
         for c in 0..<3 {
             for x in 0..<gx {
@@ -126,9 +92,7 @@ struct Parade: Equatable {
             }
         }
         acc = sm
-        // ONE scale across all three, so a channel sitting high is visible as
-        // such. Per-channel normalisation would hide exactly the cast this is
-        // best at showing.
+        // Per-channel normalization would disguise colour casts.
         let peak = acc.max() ?? 0
         guard peak > 0 else { return nil }
         let k = 1.0 / Float(peak).squareRoot()
@@ -142,8 +106,13 @@ struct Parade: Equatable {
                     guard n > 0 else { continue }
                     let a = min(Float(n).squareRoot() * k * 2.6, 1)
                     let o = (y * (gx * 3) + c * gx + x) * 4
-                    px[o] = UInt8(tint[c].0 * 255); px[o + 1] = UInt8(tint[c].1 * 255)
-                    px[o + 2] = UInt8(tint[c].2 * 255); px[o + 3] = UInt8(a * 255)
+                    // Core Graphics expects premultiplied RGBA. Sparse
+                    // bins should leave the dark plot background visible.
+                    let alpha = a * 255
+                    px[o] = UInt8(tint[c].0 * alpha)
+                    px[o + 1] = UInt8(tint[c].1 * alpha)
+                    px[o + 2] = UInt8(tint[c].2 * alpha)
+                    px[o + 3] = UInt8(alpha)
                 }
             }
         }
@@ -184,7 +153,7 @@ struct ParadeView: View {
     }
 }
 
-/// The trace itself. Hairlines on black, and nothing else.
+/// Channel traces and a reference line for the exposure target.
 struct Scope: View {
     let scopes: Scopes?
 
@@ -201,14 +170,20 @@ struct Scope: View {
             if let s = scopes {
                 GeometryReader { geo in
                     let w = geo.size.width, h = geo.size.height
-                    // The exposure anchor, drawn the way the machine draws its
-                    // cursor: one vertical line, no handle, no readout.
+                    Path { grid in
+                        for quarter in 1...3 {
+                            let x = w * CGFloat(quarter) / 4
+                            grid.move(to: CGPoint(x: x, y: 0))
+                            grid.addLine(to: CGPoint(x: x, y: h))
+                        }
+                    }
+                    .stroke(.white.opacity(0.08), lineWidth: 1)
                     Path { p in
                         let x = w * s.anchor
                         p.move(to: CGPoint(x: x, y: 0))
                         p.addLine(to: CGPoint(x: x, y: h))
                     }
-                    .stroke(.white.opacity(0.16), lineWidth: 1)
+                    .stroke(.white.opacity(0.32), lineWidth: 1)
                     trace(s.b, w: w, h: h).stroke(Self.traceB.opacity(0.9), lineWidth: 1)
                     trace(s.g, w: w, h: h).stroke(Self.traceG.opacity(0.9), lineWidth: 1)
                     trace(s.r, w: w, h: h).stroke(Self.traceR.opacity(0.9), lineWidth: 1)
@@ -216,9 +191,6 @@ struct Scope: View {
                 .padding(.init(top: 5, leading: 2, bottom: 1, trailing: 2))
             }
         }
-        // One hairline and nothing else. It floats on the white matte, so it
-        // needs a boundary -- but a bevel here would read as a second panel, and
-        // the whole point is that it is an instrument sitting ON the lightbox.
         .overlay(Rectangle().strokeBorder(FUI.hex(0x3A3A3C), lineWidth: 1))
     }
 

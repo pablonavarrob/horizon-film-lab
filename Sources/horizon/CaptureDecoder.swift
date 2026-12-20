@@ -19,6 +19,14 @@ enum CaptureDecoder {
         supportedExtensions.contains(url.pathExtension.lowercased())
     }
 
+    static func files(in folder: URL) throws -> [URL] {
+        let files = try FileManager.default.contentsOfDirectory(at: folder,
+            includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
+        return files.filter {
+            isSupported($0) && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+        }
+    }
+
     /// Apple's RAW pipeline must still demosaic, map camera channels to RGB, and
     /// use its camera white point. All optional photographic enhancement is zero.
     /// The output colour space is linear; no print or display curve is applied.
@@ -46,8 +54,7 @@ enum CaptureDecoder {
         filter.localToneMapAmount = 0
         filter.extendedDynamicRangeAmount = 0
         filter.linearSpaceFilter = nil
-        // macOS 16 added this optional treatment. Keep the macOS 14 build
-        // target while disabling it at runtime on systems that expose it.
+        // Disable highlight recovery on systems that expose the option.
         let recoverySetter = NSSelectorFromString("setHighlightRecoveryEnabled:")
         if filter.responds(to: recoverySetter) {
             filter.setValue(false, forKey: "highlightRecoveryEnabled")
@@ -56,36 +63,60 @@ enum CaptureDecoder {
     }
 
     static func imageSize(_ url: URL) -> (w: Int, h: Int)? {
-        guard let filter = try? rawFilter(url) else { return nil }
-        return (Int(filter.nativeSize.width), Int(filter.nativeSize.height))
+        guard let filter = try? rawFilter(url),
+              let w = Int(exactly: filter.nativeSize.width), let h = Int(exactly: filter.nativeSize.height),
+              w > 0, h > 0, w <= Int(Int32.max) / h else { return nil }
+        return (w, h)
     }
 
-    static func planes(_ url: URL) throws -> (p: [[Float]], w: Int, h: Int) {
+    // Share Core Image's compiled kernels across captures. Each demosaic
+    // still uses its own mutable CIRAWFilter.
+    private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+    private static let context = linear.map {
+        CIContext(options: [.workingColorSpace: $0, .outputColorSpace: $0, .cacheIntermediates: false])
+    }
+
+    static func planes(_ url: URL, channel: Int? = nil) throws -> (p: [[Float]], w: Int, h: Int) {
         let filter = try rawFilter(url)
         guard let output = filter.outputImage else {
             throw Err("Apple RAW decoder could not demosaic \(url.lastPathComponent)")
         }
         let bounds = output.extent.integral
-        let w = Int(bounds.width), h = Int(bounds.height)
-        guard w > 0, h > 0, w <= Int.max / h / 4 else {
-            throw Err("invalid RAW dimensions for \(url.lastPathComponent)")
+        guard let w = Int(exactly: bounds.width), let h = Int(exactly: bounds.height),
+              w > 0, h > 0, w <= Int(Int32.max) / h else {
+            throw Err("Invalid RAW dimensions for \(url.lastPathComponent)")
         }
-        guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else {
-            throw Err("linear RGB colour space unavailable")
-        }
-        let context = CIContext(options: [.workingColorSpace: linear,
-                                          .outputColorSpace: linear])
+        guard let linear else { throw Err("Linear RGB colour space unavailable") }
+        guard let context else { throw Err("Core Image cannot start the RAW renderer for \(url.lastPathComponent).") }
         var rgba = [Float](repeating: 0, count: w * h * 4)
-        rgba.withUnsafeMutableBytes { bytes in
-            context.render(output, toBitmap: bytes.baseAddress!, rowBytes: w * 16,
-                           bounds: bounds, format: .RGBAf, colorSpace: linear)
+        // The void bitmap render API can leave the buffer untouched when
+        // Core Image cannot start. Wait for a throwing task before reading
+        // the samples, and reject an entirely unwritten alpha channel.
+        do {
+            try rgba.withUnsafeMutableBytes { bytes in
+                let destination = CIRenderDestination(bitmapData: bytes.baseAddress!, width: w,
+                    height: h, bytesPerRow: w * 16, format: .RGBAf)
+                destination.colorSpace = linear
+                destination.isClamped = false
+                destination.isDithered = false
+                let task = try context.startTask(toRender: output, from: bounds,
+                                                 to: destination, at: .zero)
+                _ = try task.waitUntilCompleted()
+            }
+        } catch {
+            throw Err("Cannot decode \(url.lastPathComponent). \(error.localizedDescription)")
         }
-        var rgb = [[Float]](repeating: [Float](repeating: 0, count: w * h), count: 3)
-        for i in 0..<(w * h) {
-            let at = i * 4
-            for c in 0..<3 {
-                let v = rgba[at + c]
-                rgb[c][i] = v.isFinite ? max(0, v) : 0
+        guard stride(from: 3, to: rgba.count, by: 4).contains(where: { rgba[$0] > 0 }) else {
+            throw Err("Core Image returned no pixels for \(url.lastPathComponent). Check the RAW decoder.")
+        }
+        let channels = channel.map { [$0] } ?? [0, 1, 2]
+        let rgb = channels.map { c in
+            [Float](unsafeUninitializedCapacity: w * h) { dst, count in
+                for i in 0..<(w * h) {
+                    let value = rgba[i * 4 + c]
+                    dst[i] = value.isFinite ? max(0, value) : 0
+                }
+                count = w * h
             }
         }
         return (rgb, w, h)

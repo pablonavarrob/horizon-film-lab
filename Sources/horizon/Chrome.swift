@@ -1,301 +1,296 @@
-import AppKit
 import SwiftUI
 
-// Chunky panel chrome under a minilab teal header. Silver face, two-tone
-// bevels, sunken white value fields, white stage.
-//
-// ONE TYPE SCALE, three sizes only. An earlier pass used eight different sizes
-// between 8 and 19 px and that is what made it read as thrown together.
-//
-//   label  13   every button and label
-//   value  17   the C/M/Y/D readouts
-//   small  11   the handful of captions that genuinely are secondary
-//
-// Tahoma is the period-correct Windows UI face and ships on macOS, so it costs
-// nothing and does more for "real software" than any amount of border work.
-
-// Palette sampled from an 800x600 pixel-exact screenshot of a real SP-500
-// running FE, not estimated by eye. Several of my earlier guesses were badly
-// off: the header top was #66B1B4 where the real value is #5CD8D8, and the
-// title text is black, not white.
+/// The colour of the machine and the white print surround are independent.
+/// Accent colours follow the original Horizon console.
 enum FUI {
-    static func hex(_ v: UInt32) -> Color {
-        Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255,
-              blue: Double(v & 0xFF) / 255)
+    static func hex(_ value: UInt32) -> Color {
+        Color(.sRGB, red: Double(value >> 16 & 255) / 255,
+              green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)
     }
 
-    // Re-sampled against the two COLOUR screenshots of this exact screen --
-    // sp500 p033 (order entry) and p035 (Digital Image Export). Pixel
-    // coordinates given so any of these can be re-checked.
-    //
-    // Four were already right and are left alone: tealBar #29A5A5 (p033 297,71),
-    // green #12B58C (p033 738,516 and p035 738,516 agree), lit #FEFD9B
-    // (p033 112,117, the selected sidebar card) and ring #64FF02 (p035 450,476,
-    // where it outlines the ACTIVE TAB -- so it is the machine's own
-    // "this one is selected" colour, used here for the same purpose).
-    static let silver = hex(0xC0C0C0)      // panel face, p033 297,120
-    static let hiLight = Color.white
-    static let shadowGrey = hex(0x9F9F9F)
-    static let outline = hex(0x414141)     // hard rule outside every bevel
-    static let fieldWhite = Color.white    // editable field
-    static let fieldRO = hex(0xCECECE)     // read-only field
-    static let tealTop = hex(0x60DCDC)     // p033 400,4
-    /// Was #007474, which is far darker than anything on the real screen: the
-    /// header gradient bottoms out at #39B5B5 and the row under it is #118D8D.
-    /// That one value was making the whole header read as murky.
-    static let tealBot = hex(0x118D8D)     // p033 400,30
-    static let tealRule = hex(0x005963)    // p033 400,43
-    static let tealBar = hex(0x29A5A5)     // panel heading bars, confirmed
-    static let green = hex(0x12B58C)       // START, confirmed
-    static let greenLip = hex(0x3CFFE5)    // its 1px top highlight
-    static let lit = hex(0xFEFD9B)         // selected card: pale yellow, confirmed
-    static let ring = hex(0x64FF02)        // selection ring, confirmed
-    static let statusBar = hex(0x595959)   // p033 400,516 -- was #606060
-    static let ink = hex(0x121213)
+    // A fixed white reference, even with macOS in dark appearance.
+    static let paper = Color(.sRGB, white: 1, opacity: 1)
+    static let silver = hex(0xD1D2D2)
+    static let deck = hex(0xC3C5C5)
+    static let rule = hex(0x96999B)
+    static let keyEdge = hex(0x626667)
+    static let fieldRO = hex(0xDFE0E0)
+    static let ink = hex(0x141718)
+    static let muted = hex(0x414748)
+    static let hint = hex(0x686E70)
+    static let errorInk = hex(0x86231B)
+    static let teal = hex(0x00686D)
+    static let deepTeal = hex(0x064447)
+    static let tealBar = hex(0x36AFAF)
+    static let start = hex(0x12B58C)
+    static let lit = hex(0xFEFD9B)
+    static let ring = hex(0x47DF37)
+    static let film = hex(0xB5B7B8)
+    static let statusBar = hex(0x4E5254)
+    static let fascia = LinearGradient(colors: [hex(0x70E2E1), hex(0x43C1C1), hex(0x229C9D)],
+                                       startPoint: .top, endPoint: .bottom)
 
-    /// Surfaces that are NOT the panel face. The machine uses three greys where
-    /// this UI used one, which is most of why it read flatter than the reference.
-    static let panelWell = hex(0xB3B3B3)   // recessed column, p035 106,90
-    static let iconFace = hex(0xD9D9D9)    // icon/command button, p033 297,157
-    static let fkeyFace = hex(0xBFBFBF)    // F-key cell, p033 60,508
-    static let fkeyNum = hex(0x7C7C7C)     // its row-number box, p033 10,505
-
-    // The machine's own C/M/Y/D indicator-bar colours, measured from a
-    // lossless capture of the judgement screen.
+    // The bright strips identify the lights. Their labels use darker inks.
     static let barC = hex(0x01B5EF)
     static let barM = hex(0xE7007B)
-    static let barY = hex(0xFFF700)
-    static let barD = hex(0x000000)
+    static let barY = hex(0xFFF200)
+    static let barD = hex(0x101010)
+    static let inkCyan = hex(0x005D7B)
+    static let inkRed = hex(0xA51414)
+    static let inkMagenta = hex(0x9D0052)
+    static let inkGreen = hex(0x075F20)
+    static let inkYellow = hex(0x6E5F00)
+    static let inkBlue = hex(0x142EAA)
 
-    /// Label tints. Darkened where they have to stay legible on #C0C0C0 --
-    /// #FFF700 yellow on silver is unreadable, so the word "Yellow" gets an
-    /// olive that still reads as yellow-ish.
-    static let inkCyan = hex(0x00789E)
-    static let inkRed = hex(0xC01414)
-    static let inkMagenta = hex(0xB00060)
-    static let inkGreen = hex(0x0A7A28)
-    static let inkYellow = hex(0x877A00)
-    static let inkBlue = hex(0x1430C0)
-
+    /// Tahoma on the keys, Lucida Grande on titles, Monaco on instrument scales.
+    /// The explicit faces avoid simulated weights in the small labels.
     static func label(_ bold: Bool = false) -> Font {
-        .custom("Tahoma", size: 13).weight(bold ? .bold : .regular)
+        .custom(bold ? "Tahoma-Bold" : "Tahoma", fixedSize: 13)
     }
-    static func value() -> Font { .custom("Tahoma", size: 17).weight(.bold) }
-    /// A fourth size, added because the panel headings needed to be bigger and
-    /// bolder than body text to actually separate the sections.
-    static func heading() -> Font { .custom("Tahoma", size: 15).weight(.bold) }
     static func small(_ bold: Bool = false) -> Font {
-        .custom("Tahoma", size: 11).weight(bold ? .bold : .regular)
+        .custom(bold ? "Tahoma-Bold" : "Tahoma", fixedSize: 12)
     }
-
-    /// The badge, loaded from the bundle. Nil when running the raw SPM binary
-    /// rather than Horizon.app, so the header just falls back to text.
-    static let badge: NSImage? = {
-        guard let p = Bundle.main.path(forResource: "logo", ofType: "png") else { return nil }
-        return NSImage(contentsOfFile: p)
-    }()
+    static func value() -> Font { .custom("Tahoma-Bold", fixedSize: 17) }
+    static func heading(_ size: CGFloat = 15) -> Font {
+        .custom("LucidaGrande-Bold", fixedSize: size)
+    }
+    static let command = Font.custom("LucidaGrande", fixedSize: 12)
+    static let caption = Font.custom("Tahoma-Bold", fixedSize: 11)
+    static let digits = Font.custom("Monaco", fixedSize: 11)
+    static let code = Font.custom("Monaco", fixedSize: 12)
 }
 
-/// Classic two-tone bevel. `up` = raised control, `down` = recessed field.
-struct Bevel: ViewModifier {
-    var up = true
-    var width: CGFloat = 2
-    func body(content: Content) -> some View {
-        content.overlay(GeometryReader { g in
-            Path { p in
-                p.move(to: CGPoint(x: 0, y: g.size.height))
-                p.addLine(to: .zero)
-                p.addLine(to: CGPoint(x: g.size.width, y: 0))
-            }.stroke(up ? FUI.hiLight : FUI.shadowGrey, lineWidth: width)
-            Path { p in
-                p.move(to: CGPoint(x: g.size.width, y: 0))
-                p.addLine(to: CGPoint(x: g.size.width, y: g.size.height))
-                p.addLine(to: CGPoint(x: 0, y: g.size.height))
-            }.stroke(up ? FUI.shadowGrey : FUI.hiLight, lineWidth: width)
-        }.allowsHitTesting(false))
+/// One point of light along the top and left, a shadow on the other two
+/// edges. Reversing them recesses fields and pressed buttons into the panel.
+private struct Bevel: View {
+    let inset: Bool
+
+    var body: some View {
+        let light = Color.white.opacity(0.91)
+        let shade = Color.black.opacity(0.34)
+        let upper = inset ? shade : light
+        let lower = inset ? light : shade
+        Color.clear
+            .overlay(alignment: .top) { upper.frame(height: 1) }
+            .overlay(alignment: .leading) { upper.frame(width: 1) }
+            .overlay(alignment: .bottom) { lower.frame(height: 1) }
+            .overlay(alignment: .trailing) { lower.frame(width: 1) }
+            .allowsHitTesting(false)
     }
 }
 
 extension View {
-    func bevel(up: Bool = true, width: CGFloat = 2) -> some View {
-        modifier(Bevel(up: up, width: width))
+    func bevel(inset: Bool = false) -> some View {
+        overlay(Bevel(inset: inset))
+    }
+
+    func consoleField(focused: Bool = false, readOnly: Bool = false) -> some View {
+        background(readOnly ? FUI.fieldRO : .white)
+            .overlay {
+                Rectangle().strokeBorder(focused ? FUI.teal : FUI.keyEdge, lineWidth: focused ? 2 : 1)
+                    .padding(1)
+                    .allowsHitTesting(false)
+            }
+            .bevel(inset: true)
+    }
+
+    func fascia() -> some View {
+        background(FUI.fascia)
+            .overlay(alignment: .top) { Color.white.opacity(0.8).frame(height: 1) }
+            .overlay(alignment: .bottom) { FUI.deepTeal.opacity(0.8).frame(height: 1) }
     }
 }
 
-/// Big chunky button. `lit` draws it pressed-in with an amber face, which is
-/// how every toggle in this UI shows its state.
-struct Chunky: ButtonStyle {
-    var height: CGFloat = 38
-    var minWidth: CGFloat? = nil
-    var lit = false
-    var tint: Color? = nil
-    func makeBody(configuration: Configuration) -> some View {
-        let down = configuration.isPressed || lit
-        return configuration.label
-            .font(FUI.label(true))
-            .foregroundStyle(FUI.ink)
-            .frame(minWidth: minWidth, maxWidth: minWidth == nil ? .infinity : nil)
-            .frame(height: height)
-            // #D9D9D9, one step LIGHTER than the panel it sits on. Buttons used
-            // to be the same #C0C0C0 as the panel face, so a row of them read as
-            // one grey slab with lines on it. The reference separates them
-            // (panel 297,120 = #C0C0C0; button 297,157 = #D9D9D9) and that one
-            // step is most of what makes its controls look like controls.
-            .background(lit ? FUI.lit : (tint ?? FUI.iconFace))
-            .bevel(up: !down)
-            // The machine's signature: a hard 1px outline OUTSIDE the bevel.
-            .overlay(Rectangle().strokeBorder(FUI.outline, lineWidth: 1))
-            .contentShape(Rectangle())
-    }
-}
-
-/// Sunken white readout.
-struct Field: View {
-    let text: String
-    var width: CGFloat = 56
+/// A short travel key. The field stays yellow for as long as its setting applies.
+struct ConsoleKey: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var height: CGFloat = 32
-    /// Read-only readouts are #CECECE, editable ones white — the machine's
-    /// distinguishes them and it's how you know what you can change.
-    var readOnly = false
+    var minWidth: CGFloat?
+    var lit = false
+    var font: Font = FUI.label()
+
+    func makeBody(configuration: Configuration) -> some View {
+        KeyFace(label: configuration.label, pressed: configuration.isPressed, enabled: enabled,
+                height: height, minWidth: minWidth, lit: lit, font: font)
+    }
+
+    private struct KeyFace: View {
+        let label: ButtonStyleConfiguration.Label
+        let pressed: Bool
+        let enabled: Bool
+        let height: CGFloat
+        let minWidth: CGFloat?
+        let lit: Bool
+        let font: Font
+        @State private var hovered = false
+
+        var body: some View {
+            label
+                .font(font)
+                .lineLimit(1)
+                .foregroundStyle(FUI.ink)
+                .offset(x: pressed ? 1 : 0, y: pressed ? 1 : 0)
+                .frame(minWidth: minWidth, maxWidth: minWidth == nil ? .infinity : nil)
+                .frame(height: height)
+                .background(KeySurface(pressed: pressed, lit: lit, hot: enabled && hovered))
+                .contentShape(Rectangle())
+                .onHover { hovered = $0 }
+                .opacity(enabled ? 1 : 0.52)
+                .accessibilityAddTraits(lit ? .isSelected : [])
+        }
+    }
+}
+
+struct KeySurface: View {
+    let pressed: Bool
+    var lit = false
+    var hot = false
 
     var body: some View {
-        Text(text)
-            .font(FUI.value())
-            .foregroundStyle(FUI.ink)
-            .frame(width: width, height: height)
-            .background(readOnly ? FUI.fieldRO : FUI.fieldWhite)
-            .bevel(up: false)
-            .overlay(Rectangle().strokeBorder(FUI.outline.opacity(0.55), lineWidth: 1))
+        let down = pressed || lit
+        let top = lit ? FUI.lit : FUI.hex(hot ? 0xFAFAFA : 0xEEEEEE)
+        let bottom = lit ? FUI.hex(0xF9F59B) : FUI.hex(hot ? 0xDFE8E8 : 0xD8D8D8)
+        LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)
+            .overlay(pressed ? Color.black.opacity(0.08) : .clear)
+            .overlay(Bevel(inset: down).padding(1))
+            .overlay(Rectangle().strokeBorder(hot ? FUI.teal : FUI.keyEdge))
+            .clipShape(RoundedRectangle(cornerRadius: 1.5))
     }
 }
 
-/// The committing action. Square left corners, semicircular right cap — the
-/// real START is a "D" pointing right, not a capsule — plus the 1px #3CFFE5
-/// highlight along its top edge.
+/// The original green Start key has one round end, with a narrow highlight.
 struct StartButton: ButtonStyle {
-    var height: CGFloat = 34
-    var minWidth: CGFloat = 140
+    @Environment(\.isEnabled) private var enabled
+    var height: CGFloat = 36
+    var minWidth: CGFloat? = 112
+    @State private var hovered = false
+
     func makeBody(configuration: Configuration) -> some View {
         let shape = UnevenRoundedRectangle(cornerRadii: .init(
-            topLeading: 3, bottomLeading: 3,
+            topLeading: 2, bottomLeading: 2,
             bottomTrailing: height / 2, topTrailing: height / 2))
+        let pressed = configuration.isPressed
+        let face = pressed ? FUI.hex(0x0AA584) : (hovered ? FUI.hex(0x2CD4AB) : FUI.start)
         return configuration.label
             .font(FUI.label(true))
             .foregroundStyle(FUI.ink)
-            .frame(minWidth: minWidth).frame(height: height)
-            .padding(.horizontal, 16)
-            .background(shape.fill(configuration.isPressed
-                ? FUI.green.opacity(0.75) : FUI.green))
-            .overlay(shape.strokeBorder(FUI.outline.opacity(0.7), lineWidth: 1))
-            .overlay(alignment: .top) {
-                FUI.greenLip.frame(height: 1).padding(.horizontal, 4)
+            .lineLimit(1)
+            .offset(y: pressed ? 1 : 0)
+            .padding(.horizontal, 12)
+            .frame(minWidth: minWidth, maxWidth: minWidth == nil ? .infinity : nil)
+            .frame(height: height)
+            .background {
+                shape.fill(LinearGradient(colors: [face, face.opacity(0.92)],
+                                          startPoint: .bottom, endPoint: .top))
+                    .overlay(shape.strokeBorder(FUI.deepTeal))
+                    .overlay(shape.strokeBorder(LinearGradient(
+                        colors: [.white.opacity(0.68), .black.opacity(0.08)],
+                        startPoint: pressed ? .bottom : .top, endPoint: pressed ? .top : .bottom))
+                        .padding(1))
             }
             .contentShape(shape)
+            .onHover { hovered = $0 }
+            .opacity(enabled ? 1 : 0.52)
     }
 }
 
-/// Sunken chip in the status strip.
-struct Chip: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(FUI.small()).foregroundStyle(.white.opacity(0.92))
-            .padding(.horizontal, 8).frame(height: 22)
-            .background(FUI.hex(0x4A4A4A))
-            .overlay(Rectangle().strokeBorder(FUI.hex(0x292929), lineWidth: 1))
-            .overlay(Rectangle().strokeBorder(FUI.hex(0x6E6E6E), lineWidth: 1).padding(1))
-    }
-}
+/// Low emphasis tools on the shelf, recent-roll list and instrument headers.
+struct ToolKey: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var height: CGFloat = 26
+    @State private var hovered = false
 
-/// Teal heading bar, the way every minilab panel is titled: flat #29A5A5, thin
-/// rules top and bottom.
-///
-/// The label is CENTRED, which was measured rather than chosen. The machine does
-/// both: on the order-entry screen the heading ink starts 0-3 px from the left
-/// edge of the bar, but on the Digital Image Export screen -- the screen this app
-/// IS -- all three headings sit with 29/35, 29/33 and 50/55 px of slack either
-/// side. Centred is what that screen does, so it is what this does.
-struct PanelHeading: View {
-    let text: String
-    init(_ t: String) { text = t }
-    var body: some View {
-        Text(text).font(FUI.heading()).foregroundStyle(FUI.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 26)
-            .background(FUI.tealBar)
-            .overlay(Rectangle().frame(height: 1).foregroundStyle(FUI.hex(0x1C6F6F)), alignment: .top)
-            .overlay(Rectangle().frame(height: 1).foregroundStyle(FUI.hex(0x3BCDCD)), alignment: .bottom)
-    }
-}
-
-/// The F-key strip: two rows of three, each cell a sunken #BFBFBF plate with the
-/// key name in a darker inset box, and the row number in a #7C7C7C tab on the
-/// left. Bottom-left of every single reference screen, and its absence was the
-/// most conspicuous difference.
-struct FKeyStrip: View {
-    /// Six (key, caption, action). A nil action greys the cell, exactly as the
-    /// machine shows an unbound key -- it still draws the F-number.
-    let keys: [(String, String, (() -> Void)?)]
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 1) {
-                ForEach(["1", "2"], id: \.self) { n in
-                    Text(n).font(FUI.small()).foregroundStyle(.white)
-                        .frame(width: 13, height: 15).background(FUI.fkeyNum)
-                        .overlay(Rectangle().strokeBorder(FUI.hex(0x3B3B3B), lineWidth: 1))
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(FUI.caption).lineLimit(1)
+            .foregroundStyle(FUI.ink)
+            .padding(.horizontal, 6)
+            .frame(minWidth: height, minHeight: height)
+            .background {
+                if enabled && (hovered || configuration.isPressed) {
+                    Color.white.opacity(0.25).bevel(inset: configuration.isPressed)
                 }
             }
-            VStack(spacing: 1) {
-                ForEach(0..<2, id: \.self) { r in
-                    HStack(spacing: 1) {
-                        ForEach(0..<3, id: \.self) { c in
-                            cell(keys[r * 3 + c])
-                        }
-                    }
-                }
-            }
-        }
-        .padding(2)
-        .background(FUI.silver)
-        .bevel(up: false, width: 1)
-    }
-
-    private func cell(_ k: (String, String, (() -> Void)?)) -> some View {
-        Button { k.2?() } label: {
-            HStack(spacing: 4) {
-                Text(k.0).font(FUI.small()).foregroundStyle(FUI.ink.opacity(0.75))
-                    .frame(width: 17, height: 13)
-                    .background(FUI.hex(0xADADAD))
-                Text(k.1).font(FUI.small())
-                    .foregroundStyle(FUI.ink.opacity(k.2 == nil ? 0.3 : 1))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 1)
-            .frame(width: 112, height: 15)
-            .background(FUI.fkeyFace)
-            .overlay(Rectangle().strokeBorder(FUI.hex(0x8C8C8C), lineWidth: 1))
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(k.2 == nil)
+            .onHover { hovered = $0 }
+            .opacity(enabled ? 1 : 0.46)
     }
 }
 
-/// The round teal glyph buttons in the top-right corner of every screen.
-struct RoundIcon: View {
-    let glyph: String
-    let action: () -> Void
+/// The engraved rules echo the ridges either side of a classic Mac window title.
+struct InstrumentTitle: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
     var body: some View {
-        Button(action: action) {
-            Text(glyph).font(FUI.small(true))
-                .foregroundStyle(.white)
-                .frame(width: 21, height: 21)
-                .background(Circle().fill(FUI.hex(0x2FA9A9)))
-                .overlay(Circle().strokeBorder(.white.opacity(0.75), lineWidth: 1))
-                .overlay(Circle().strokeBorder(FUI.hex(0x044E4E).opacity(0.8), lineWidth: 1)
-                    .padding(-1))
+        HStack(spacing: 10) {
+            grooves
+            Text(title).font(FUI.heading(14)).fixedSize()
+            grooves
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 62)
+        .foregroundStyle(FUI.ink)
+        .frame(maxWidth: .infinity, minHeight: 26)
+        .background(FUI.tealBar)
+        .bevel(inset: true)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var grooves: some View {
+        VStack(spacing: 2) {
+            ForEach(0..<3) { _ in
+                VStack(spacing: 0) {
+                    Color.black.opacity(0.19)
+                    Color.white.opacity(0.38)
+                }
+                .frame(height: 2)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct SectionTitle: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title).font(FUI.heading(13))
+            .foregroundStyle(FUI.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A small manila folder drawn on a 22-point grid for roll actions.
+struct RollFolder: View {
+    var body: some View {
+        Canvas { context, _ in
+            let outline = FUI.hex(0x664F2D)
+            let back = Path { p in
+                p.move(to: CGPoint(x: 1, y: 16))
+                p.addLine(to: CGPoint(x: 1, y: 2))
+                p.addLine(to: CGPoint(x: 8, y: 2))
+                p.addLine(to: CGPoint(x: 10, y: 4))
+                p.addLine(to: CGPoint(x: 19, y: 4))
+                p.addLine(to: CGPoint(x: 19, y: 16))
+                p.closeSubpath()
+            }
+            context.fill(back, with: .color(FUI.hex(0xD3A349)))
+            context.stroke(back, with: .color(outline), lineWidth: 1)
+            context.fill(Path(CGRect(x: 3, y: 5, width: 15, height: 7)), with: .color(.white))
+            let flap = Path { p in
+                p.move(to: CGPoint(x: 1, y: 16))
+                p.addLine(to: CGPoint(x: 4, y: 7))
+                p.addLine(to: CGPoint(x: 21, y: 7))
+                p.addLine(to: CGPoint(x: 18, y: 16))
+                p.closeSubpath()
+            }
+            context.fill(flap, with: .linearGradient(
+                Gradient(colors: [FUI.hex(0xFFF2B3), FUI.hex(0xF3C466)]),
+                startPoint: CGPoint(x: 9, y: 7), endPoint: CGPoint(x: 9, y: 16)))
+            context.stroke(flap, with: .color(outline), lineWidth: 1)
+        }
+        .frame(width: 22, height: 18)
+        .accessibilityHidden(true)
     }
 }

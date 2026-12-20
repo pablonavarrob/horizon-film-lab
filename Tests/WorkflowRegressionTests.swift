@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ImageIO
 
 /// Tests the import/export workflow models without starting SwiftUI.
@@ -490,16 +491,16 @@ final class WorkflowRegressionTests {
                        carrierMaskEnabled: false)
         precondition(Invert.loadSession(beside: cache)?.carrierMaskEnabled == false,
                      "an explicit API opt-out is saved on the cache")
-        var selected = 0
+        let selected = OSAllocatedUnfairLock(initialState: 0)
         try Invert.run(dir: captures, layout: .rgb1, perFrameBase: true, out: cache,
-                       only: ["frame-a"], progress: { if $0.hasPrefix("inverting ") { selected += 1 } })
-        precondition(selected == 1 && Invert.loadSession(beside: cache)?.carrierMaskEnabled == false,
+                       only: ["frame-a"], progress: { if $0.hasPrefix("inverting ") { selected.withLock { $0 += 1 } } })
+        precondition(selected.withLock { $0 } == 1 && Invert.loadSession(beside: cache)?.carrierMaskEnabled == false,
                      "selected-frame work preserves a saved off cache")
-        var rebuilt = 0
+        let rebuilt = OSAllocatedUnfairLock(initialState: 0)
         try Invert.run(dir: captures, layout: .rgb1, perFrameBase: true, out: cache,
                        forceRebuild: true,
-                       progress: { if $0.hasPrefix("inverting ") { rebuilt += 1 } })
-        precondition(rebuilt == 3, "a full run must rebuild all frames when explicitly requested")
+                       progress: { if $0.hasPrefix("inverting ") { rebuilt.withLock { $0 += 1 } } })
+        precondition(rebuilt.withLock { $0 } == 3, "a full run must rebuild all frames when explicitly requested")
         precondition(Invert.loadSession(beside: cache)?.carrierMaskEnabled == false,
                      "a full rebuild preserves a saved off choice")
 
@@ -533,12 +534,12 @@ final class WorkflowRegressionTests {
                              && retained.pendingCarrierMaskEnabled == requested,
                              "cancellation keeps applied state and requested recovery choice")
             }
-            var rebuiltPending = 0
+            let rebuiltPending = OSAllocatedUnfairLock(initialState: 0)
             try Invert.run(dir: captures, layout: .rgb1, perFrameBase: true, out: recoveryCache,
                            forceRebuild: true,
-                           progress: { if $0.hasPrefix("inverting ") { rebuiltPending += 1 } })
+                           progress: { if $0.hasPrefix("inverting ") { rebuiltPending.withLock { $0 += 1 } } })
             let recovered = Invert.loadSession(beside: recoveryCache)!
-            precondition(rebuiltPending == 3 && recovered.carrierMaskEnabled == requested
+            precondition(rebuiltPending.withLock { $0 } == 3 && recovered.carrierMaskEnabled == requested
                          && recovered.pendingCarrierMaskEnabled == nil,
                          "a successful whole-roll retry commits the request and clears pending state")
         }

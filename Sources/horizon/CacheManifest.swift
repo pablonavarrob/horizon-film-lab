@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 /// Commit record for the rebuildable inverted masters. A master is only marked
 /// complete after its TIFF has been atomically renamed into the cache.
@@ -17,6 +18,10 @@ struct CacheManifest: Codable {
     var expected: [String]
     var completed: [String]
     var finalized = false
+    // Both are absent on legacy v4 caches. New sessions and manifests must
+    // describe the same inversion even if a save stopped between the two files.
+    var inversionID: UUID?
+    var flatFields: [String]?
 
     static func url(cache: URL) -> URL {
         cache.appendingPathComponent("manifest.json")
@@ -45,38 +50,93 @@ struct CacheManifest: Codable {
         }.joined(separator: "\n")
     }
 
-    /// GUI/open gate. `complete` means every committed master exists and all
-    /// capture signatures still match. Settings are validated by `Invert.run`.
-    static func status(captures: URL, cache: URL) -> State {
+    func matchesSources(_ files: [URL]) -> Bool {
+        let external = externalSources.map { URL(fileURLWithPath: $0) }
+        return version == Self.version && (try? Self.stamp(files)) == sourceStamp
+            && (try? Self.stamp(external)) == externalSourceStamp
+    }
+
+    func matchesSession(_ session: Invert.Session) -> Bool {
+        session.inversionID == inversionID && session.layout == layout
+            && session.perFrameBase == perFrameBase && session.useBorder == useBorder
+            && (flatFields == nil || flatFields == session.lcc)
+    }
+
+    /// A partial checkpoint can be resumed if each frame occurs at most once.
+    var hasValidProgress: Bool {
+        let names = Set(expected), done = Set(completed)
+        return !names.isEmpty && names.count == expected.count
+            && done.count == completed.count && done.isSubset(of: names)
+    }
+
+    var isCommitted: Bool {
+        finalized && hasValidProgress && completed.count == expected.count
+    }
+
+    /// Masters are written by Horizon as uncompressed RGB16. Reading just
+    /// the TIFF properties also catches a replaced 8-bit preview.
+    static func masterSize(_ url: URL) -> (w: Int, h: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyDepth] as? Int == 16,
+              properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelRGB as String,
+              let w = properties[kCGImagePropertyPixelWidth] as? Int, w > 0,
+              let h = properties[kCGImagePropertyPixelHeight] as? Int, h > 0 else { return nil }
+        return (w, h)
+    }
+
+    /// Disk rolls allow offline work only when all captures are absent.
+    /// A partially available or modified roll must be reconciled first.
+    static func validateExport(captures: URL, cache: URL) throws {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: captures,
-                                                      includingPropertiesForKeys: nil),
-              let stamp = try? stamp(files.filter(CaptureDecoder.isSupported)) else {
-            return .absent
+        let sessionURL = Invert.sessionURL(beside: cache)
+        guard fm.fileExists(atPath: sessionURL.path) || fm.fileExists(atPath: url(cache: cache).path)
+        else { return } // Standalone legacy Cineon files.
+        guard let session = Invert.loadSession(beside: cache) else {
+            throw Err("Cannot read the roll session. Re-invert the whole roll.")
         }
-        guard let manifest = read(cache: cache) else {
-            let masters = (try? fm.contentsOfDirectory(at: cache,
-                                                       includingPropertiesForKeys: nil)) ?? []
-            return masters.contains { $0.lastPathComponent.hasSuffix(".ntg.tif") }
-                ? .stale : .absent
+        guard !session.hasPendingChanges else { throw Err("Re-invert the whole roll before exporting.") }
+        let state = status(captures: captures, cache: cache, allowOffline: true)
+        guard state == .complete else {
+            throw Err("The roll is incomplete or its captures have changed. Re-invert the whole roll.")
         }
-        guard manifest.version == version, manifest.sourceStamp == stamp else { return .stale }
-        let external = manifest.externalSources.map { URL(fileURLWithPath: $0) }
-        guard (try? Self.stamp(external)) == manifest.externalSourceStamp else { return .stale }
-        let expected = Set(manifest.expected), completed = Set(manifest.completed)
-        guard let session = Invert.loadSession(beside: cache) else { return .incomplete }
-        guard session.layout == manifest.layout,
-              session.perFrameBase == manifest.perFrameBase,
-              session.useBorder == manifest.useBorder else { return .stale }
-        guard manifest.finalized, !expected.isEmpty,
-              expected.isSubset(of: completed),
-              expected.allSatisfy({ stem in
-                  let master = cache.appendingPathComponent(stem + ".ntg.tif")
-                  let size = (try? fm.attributesOfItem(atPath: master.path)[.size] as? NSNumber)
-                  return (size?.int64Value ?? 0) > 0
-                      && Invert.imageSize(master) != nil
-              }) else {
-            return .incomplete
+    }
+
+    /// Source-backed rolls carry their own commit record in session.json.
+    /// Any remaining TIFFs from an earlier disk cache are inactive.
+    static func status(captures: URL, cache: URL, allowOffline: Bool = false) -> State {
+        let fm = FileManager.default
+        guard let files = try? CaptureDecoder.files(in: captures) else { return .absent }
+        let session = Invert.loadSession(beside: cache)
+        let offline = allowOffline && session?.sourceRecipe == nil && files.allSatisfy(Invert.isLCC)
+        guard let manifest = session?.sourceRecipe?.manifest ?? read(cache: cache) else {
+            // Older Frontier rolls can have session.json and no manifest. A
+            // corrupt manifest or a modern session with a missing manifest
+            // must never turn an interrupted rebuild into an offline roll.
+            guard !fm.fileExists(atPath: url(cache: cache).path) else { return .stale }
+            let sources = FrameSource.cached(in: cache)
+            guard !sources.isEmpty else { return .absent }
+            guard offline, session?.frameSizes.isEmpty != false,
+                  session != nil || !fm.fileExists(atPath: Invert.sessionURL(beside: cache).path) else {
+                return .stale
+            }
+            if let borders = session?.frameBorders, !borders.isEmpty,
+               Set(borders.keys) != Set(sources.map(\.name)) { return .incomplete }
+            return sources.allSatisfy { masterSize($0.url) != nil } ? .complete : .incomplete
+        }
+        guard manifest.version == Self.version, offline || manifest.matchesSources(files) else { return .stale }
+        guard let session else { return .incomplete }
+        guard manifest.matchesSession(session) else { return .stale }
+        let expected = Set(manifest.expected)
+        guard manifest.isCommitted else { return .incomplete }
+        if let recipe = session.sourceRecipe {
+            return recipe.isComplete(for: expected) ? .complete : .incomplete
+        }
+        for stem in expected {
+            let master = cache.appendingPathComponent(stem + ".ntg.tif")
+            guard let size = masterSize(master) else { return .incomplete }
+            if let recorded = session.frameSizes[stem],
+               recorded.width != size.w || recorded.height != size.h { return .incomplete }
         }
         return .complete
     }

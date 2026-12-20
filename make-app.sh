@@ -28,7 +28,7 @@ export CLANG_MODULE_CACHE_PATH="$build_tmp/clang-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$build_tmp/swift-module-cache"
 swift_args=(build -c release --scratch-path "$build_path"
   --cache-path "$build_tmp/cache" --config-path "$build_tmp/config"
-  --security-path "$build_tmp/security" --skip-update
+  --security-path "$build_tmp/security"
   -Xswiftc -module-cache-path -Xswiftc "$build_tmp/swift-module-cache"
   -Xcc "-fmodules-cache-path=$build_tmp/clang-module-cache")
 if [[ "${HORIZON_SWIFT_DISABLE_SANDBOX:-0}" == "1" ]]; then
@@ -37,28 +37,22 @@ fi
 swift "${swift_args[@]}"
 bin_path=$(swift "${swift_args[@]}" --show-bin-path)
 
-# Regenerate the icon set. The badge fills 100% of the canvas width (it is
-# 1.27:1, so a square icon must letterbox it vertically -- that IS maximal).
-# The 1024px slot is dropped: it was 862KB of the 1.9MB icns and nothing here
-# renders the icon above 512px.
+# Keep the Finder and Dock sizes together, including the full Retina icon.
 if [ Resources/icon-1024.png -nt Resources/AppIcon.icns ]; then
   iconset="$build_tmp/AppIcon.iconset"
   mkdir -p "$iconset"
   for s in 16 32 128 256 512; do
     sips -z "$s" "$s" Resources/icon-1024.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
     d=$((s*2))
-    if [ "$d" -le 512 ]; then
-      sips -z "$d" "$d" Resources/icon-1024.png \
-        --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
-    fi
+    sips -z "$d" "$d" Resources/icon-1024.png \
+      --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
   done
   iconutil -c icns "$iconset" -o Resources/AppIcon.icns
 fi
-APP="Horizon.app"
-rm -rf "$APP"
+APP="$build_tmp/Horizon.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$bin_path/horizon" "$APP/Contents/MacOS/Horizon"
-cp Resources/logo.png Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 # Extra print LUTs are optional; the built-in RA-4 model needs no LUT files.
 if [ -d Resources/luts ]; then
   cp -R Resources/luts "$APP/Contents/Resources/"
@@ -75,10 +69,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>local.horizon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-echo "built $PWD/$APP"
+# The linker signs a standalone executable. Bind the completed bundle's
+# Info.plist and resources locally, with no identity or network timestamp.
+codesign --force --sign - --timestamp=none "$APP"
+codesign --verify --strict "$APP"
+
+# Finish and check the replacement before touching the previous local build.
+rm -rf Horizon.app
+mv "$APP" Horizon.app
+echo "built $PWD/Horizon.app"

@@ -75,8 +75,10 @@ struct ExportPatternField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: text)
         field.placeholderString = "Filename pattern"
-        field.bezelStyle = .roundedBezel
-        field.font = NSFont(name: "Tahoma", size: 13) ?? .systemFont(ofSize: 13)
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.font = NSFont(name: "Monaco", size: 12) ?? NSFont.userFixedPitchFont(ofSize: 12)
         field.cell?.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.cell?.lineBreakMode = .byClipping

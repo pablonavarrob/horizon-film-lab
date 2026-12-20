@@ -23,25 +23,14 @@ enum ICCOnly {
 
     /// The A2B0 lookup of an `mft2` (16-bit) profile: three 1-D input curves,
     /// a cubic CLUT, three 1-D output curves.
-    struct Transform {
+    struct Transform: Sendable {
         let grid: Int
         let inTable: [[Float]]      // 3 x n
         let clut: [Float]           // grid^3 * 3
         let outTable: [[Float]]     // 3 x m
         let name: String
-        /// Device RGB straight to sRGB. The CLUT is used AS AUTHORED: Bradford
-        /// D50 -> D65, sRGB matrix, then a per-channel clamp.
-        ///
-        /// Deliberately NOT media-relative white scaled, though that is what a
-        /// colour-managed app is usually assumed to do. Wrong twice over: it
-        /// lifts the whole midtone range to fix an endpoint (mean error against
-        /// LittleCMS went 1.6 -> 5.8 code values, since LittleCMS only clips at
-        /// the very top), and dividing raw XYZ by the profile white is not a
-        /// chromatic adaptation at all -- this profile's white is XYZ (0.9417,
-        /// 0.9625, 0.7838), already ~D50 as the spec requires, so scaling its Z
-        /// to D65's 1.0890 applied a 1.389x BLUE LIFT to every pixel. The
-        /// endpoint it was meant to fix (profile white lands on linear sRGB
-        /// r = 1.0104, so red clips alone) belongs to the clamp below.
+        /// Convert the profile's D50 XYZ result to display sRGB. The CLUT
+        /// already encodes its white response, so no second scaling is needed.
         func srgb(_ rgb: (Float, Float, Float)) -> (Float, Float, Float) {
             let (X, Y, Z) = apply(rgb)
             // Bradford D50 -> D65: the ICC PCS is D50, sRGB is D65.
@@ -52,35 +41,6 @@ enum ICCOnly {
             var g = -0.9689 * x + 1.8758 * y + 0.0415 * z
             var b = 0.0557 * x - 0.2040 * y + 1.0570 * z
 
-            // PER-CHANNEL CLAMP, because that is what the reference does.
-            //
-            // A luminance-preserving gamut map sat here instead, on the sound
-            // reasoning that a per-channel clamp IS a hue shift. Audited against
-            // TWO independent references -- littlecms relative colorimetric and
-            // ColorSync via CoreGraphics -- over a 17^3 lattice plus a 256-step
-            // neutral ramp. The references agree with each other to max 10 codes
-            // / mean 0.12, the noise floor; ours against them:
-            //
-            //   gamut map            max 37  mean 1.21   dE76 max 15.2
-            //   per-channel clamp    max  6  mean 0.24   dE76 mean 0.29
-            //
-            // The clamp lands INSIDE the reference noise floor and the map does
-            // not. All twelve worst points were saturated yellow, blue lifted 33
-            // to 37 codes too high, i.e. visibly desaturated. A 0.95 soft knee
-            // cost more still: it rolls BEFORE the gamut surface, so IN-GAMUT
-            // colour diverged by up to 12 codes.
-            //
-            // The pink highlights that motivated the map were real (7.3% of a
-            // dusk sky pinned at R=255) but were measured while the ICC was fed
-            // an RA-4 paper render, whose highlights sit near white so almost
-            // everything clipped. It is now fed the levels-stretched master it
-            // was built for. If they return, the fix is the input level.
-            //
-            // The same audit verified everything else here: the A2B0 parse, CLUT
-            // axis order, trilinear interpolation, the u1Fixed15 scale (bit-
-            // identical to lcms), both matrices and `srgbEncode`. The XYZ PCS
-            // assumption is right -- the header says XYZ and the file carries
-            // only an mft2 A2B0, no A2B1/A2B2/B2A and no TRCs.
             r = min(max(r, 0), 1)
             g = min(max(g, 0), 1)
             b = min(max(b, 0), 1)
@@ -94,16 +54,29 @@ enum ICCOnly {
             }
             func u16(_ o: Int) -> Int { (Int(d[o]) << 8) | Int(d[o+1]) }
             guard d.count > 132 else { throw Err("\(url.lastPathComponent): too short for an ICC") }
+            func tag(_ start: Int) -> String { String(decoding: d[start..<(start + 4)], as: UTF8.self) }
+            let length = u32(0)
+            guard tag(36) == "acsp", length >= 132, length <= d.count else {
+                throw Err("\(url.lastPathComponent) has an invalid ICC header")
+            }
+            guard tag(16) == "RGB ", tag(20) == "XYZ " else {
+                throw Err("\(url.lastPathComponent) needs RGB input and an XYZ profile connection space")
+            }
             let tags = u32(128)
-            var off = -1
+            guard tags <= (length - 132) / 12 else { throw Err("Truncated ICC tag table") }
+            var off = 0, size = 0
             for i in 0..<tags {
                 let p = 132 + i * 12
-                guard p + 12 <= d.count else { break }
-                if d[p] == 0x41, d[p+1] == 0x32, d[p+2] == 0x42, d[p+3] == 0x30 {   // "A2B0"
+                if tag(p) == "A2B0" {
                     off = u32(p + 4)
+                    size = u32(p + 8)
+                    break
                 }
             }
-            guard off > 0, off + 52 <= d.count else { throw Err("\(url.lastPathComponent): no A2B0 tag") }
+            guard off >= 132 + tags * 12, size >= 52, off + size <= length else {
+                throw Err("\(url.lastPathComponent) has no complete A2B0 tag")
+            }
+            let end = off + size
             guard d[off] == 0x6D, d[off+1] == 0x66, d[off+2] == 0x74, d[off+3] == 0x32 else {
                 throw Err("\(url.lastPathComponent): A2B0 is not mft2 (16-bit); only that form is handled")
             }
@@ -118,7 +91,7 @@ enum ICCOnly {
             guard n > 1, m > 1 else {
                 throw Err("\(url.lastPathComponent): degenerate A2B0 curve tables")
             }
-            guard off + 52 + 3 * n * 2 <= d.count else {
+            guard off + 52 + 3 * n * 2 <= end else {
                 throw Err("\(url.lastPathComponent): input curves truncated")
             }
             var p = off + 52
@@ -133,11 +106,11 @@ enum ICCOnly {
             }
             let inT = table(n)
             let cells = grid * grid * grid * 3
-            guard p + cells * 2 <= d.count else { throw Err("\(url.lastPathComponent): CLUT truncated") }
+            guard p + cells * 2 <= end else { throw Err("\(url.lastPathComponent): CLUT truncated") }
             var clut = [Float](); clut.reserveCapacity(cells)
             for k in 0..<cells { clut.append(Float(u16(p + k * 2)) / 65535) }
             p += cells * 2
-            guard p + 3 * m * 2 <= d.count else {
+            guard p + 3 * m * 2 <= end else {
                 throw Err("\(url.lastPathComponent): output curves truncated")
             }
             let outT = table(m)
@@ -145,16 +118,17 @@ enum ICCOnly {
                              name: url.deletingPathExtension().lastPathComponent)
         }
 
-        /// Does this profile INVERT? Probed, not assumed, because it decides
-        /// where the profile can legally go and the file does not say.
-        ///
-        /// A profile built from raw negatives has the inversion baked in, so its
-        /// neutral ramp runs downhill: dark in, light out. One built from
-        /// positive scans runs uphill. The colleague's minilab-emulation profile
-        /// runs uphill (in 0.0 -> Y 0.001, in 1.0 -> Y 0.96), so it is an
-        /// OUTPUT transform and rendering raw captures through it gives a
-        /// negative with the sky dark and the foliage pink -- which is exactly
-        /// what it did before this check existed.
+        /// A negative-input profile would invert a positive a second time.
+        /// The direct --icc-only proof still accepts these profiles.
+        static func loadPrint(_ url: URL) throws -> Transform {
+            let profile = try load(url)
+            guard !profile.invertsTone else {
+                throw Err("\(profile.name) inverts negatives. Choose a profile for positive scans.")
+            }
+            return profile
+        }
+
+        /// Compare the Y values of a dark and a light neutral patch.
         var invertsTone: Bool {
             let lo = apply((0.05, 0.05, 0.05)).1
             let hi = apply((0.95, 0.95, 0.95)).1
@@ -237,15 +211,19 @@ enum ICCOnly {
                       scale: Scale = .global, quiet: Bool = false) throws -> CGImage {
         var (p, w, h) = try Invert.frame(urls, layout: layout)
         if let maxEdge, max(w, h) > maxEdge {
-            let f = (max(w, h) + maxEdge - 1) / maxEdge
-            let ow = w / f, oh = h / f
+            guard maxEdge > 0 else { throw Err("Maximum edge must be positive") }
+            let target = BoxReduction(width: w, height: h, maxEdge: maxEdge)
+            let f = target.factor, ow = target.width, oh = target.height
             var q = [[Float]](repeating: [Float](repeating: 0, count: ow * oh), count: 3)
             for c in 0..<3 {
                 for y in 0..<oh {
                     for x in 0..<ow {
                         var s: Float = 0
-                        for dy in 0..<f { for dx in 0..<f { s += p[c][(y * f + dy) * w + x * f + dx] } }
-                        q[c][y * ow + x] = s / Float(f * f)
+                        for dy in 0..<target.blockHeight {
+                            let start = (y * f + dy) * w + x * f
+                            for dx in 0..<target.blockWidth { s += p[c][start + dx] }
+                        }
+                        q[c][y * ow + x] = s / Float(target.blockWidth * target.blockHeight)
                     }
                 }
             }
@@ -274,11 +252,17 @@ enum ICCOnly {
             }
         }
         var px = [UInt8](repeating: 0, count: w * h * 3)
-        for i in 0..<(w * h) {
-            let (r, g, b) = t.srgb((p[0][i], p[1][i], p[2][i]))
-            px[i * 3] = UInt8(min(max(r * 255 + 0.5, 0), 255))
-            px[i * 3 + 1] = UInt8(min(max(g * 255 + 0.5, 0), 255))
-            px[i * 3 + 2] = UInt8(min(max(b * 255 + 0.5, 0), 255))
+        let red = p[0], green = p[1], blue = p[2]
+        px.withUnsafeMutableBufferPointer { pixels in
+            nonisolated(unsafe) let dst = pixels.baseAddress!
+            Master.bands(w * h) { start, end in
+                for i in start..<end {
+                    let (r, g, b) = t.srgb((red[i], green[i], blue[i]))
+                    dst[i * 3] = UInt8(min(max(r * 255 + 0.5, 0), 255))
+                    dst[i * 3 + 1] = UInt8(min(max(g * 255 + 0.5, 0), 255))
+                    dst[i * 3 + 2] = UInt8(min(max(b * 255 + 0.5, 0), 255))
+                }
+            }
         }
         guard let prov = CGDataProvider(data: Data(px) as CFData),
               let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 24,
@@ -292,15 +276,15 @@ enum ICCOnly {
     /// 8-bit sRGB out of the profile, so PNG or JPEG and nothing else. This is
     /// deliberately not written as a 16-bit TIFF: it never had 16 bits in it.
     static func write(_ img: CGImage, to out: URL) throws {
-        let type: UTType = out.pathExtension.lowercased() == "jpg" ? .jpeg : .png
-        guard let dst = CGImageDestinationCreateWithURL(out as CFURL,
-                                                       type.identifier as CFString, 1, nil)
-        else { throw Err("cannot write \(out.lastPathComponent)") }
-        CGImageDestinationAddImage(dst, img, nil)
-        guard CGImageDestinationFinalize(dst) else { throw Err("write failed") }
+        let type: UTType
+        switch out.pathExtension.lowercased() {
+        case "jpg", "jpeg": type = .jpeg
+        case "png": type = .png
+        default: throw Err("Choose JPEG or PNG for an ICC-only render")
+        }
+        try ImageExport.write(img, to: out, as: type)
     }
 
-    /// One frame of RAW captures through the profile alone, to a file.
     static func render(frame urls: [URL], layout: Invert.Layout,
                        profile: URL, to out: URL, maxEdge: Int?,
                        scale: Scale = .global) throws {

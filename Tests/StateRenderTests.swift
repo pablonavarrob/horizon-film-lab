@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -14,7 +15,7 @@ func runStateRenderTests() throws {
     // A new import should start with carrier handling enabled, even when the
     // current cache/session choice will later override that import default.
     let defaults = UserDefaults.standard
-    let defaultsKeys = ["newCurve", "printLUT", "iccOnly"]
+    let defaultsKeys = ["newCurve", "printLUT", "iccOnly", "printContrast", "highlightRolloff"]
     let oldDefaults = Dictionary(uniqueKeysWithValues: defaultsKeys.map { ($0, defaults.object(forKey: $0)) })
     let oldPaperCurve = Paper.newCurve
     let oldPaperLUT = Paper.printLUT
@@ -47,6 +48,21 @@ func runStateRenderTests() throws {
     precondition(store.usesBuiltInPrintModel && !store.usesPrintLUT && !store.usesICCPrintModel,
                  "an empty external selection uses the built-in print model")
 
+    let menus = AppMenus(store: store)
+    let menu = menus.build()
+    let settings = menu.items.compactMap(\.submenu).first { $0.title == "Settings" }!
+    let curveMenu = settings.item(withTitle: "Curve")!.submenu!
+    let span = curveMenu.items.filter { $0.action == #selector(AppMenus.setSpan) }
+    let rolloff = curveMenu.items.filter { $0.action == #selector(AppMenus.setRolloff) }
+    precondition(span.count == 3 && rolloff.count == 3)
+    precondition(span.allSatisfy(menus.validateMenuItem) && !rolloff.contains(where: menus.validateMenuItem))
+    for (index, choice) in Paper.contrastChoices.enumerated() {
+        menus.setSpan(span[index])
+        precondition(store.printContrast == choice.value && Paper.directSpan == choice.value)
+        precondition(span.filter { $0.state == .on } == [span[index]])
+    }
+    menus.setSpan(span[1])
+
     // Menu availability follows the transform that actually loaded. A stale
     // or invalid LUT path falls back to built-in print controls; a valid LUT
     // makes Print Contrast inapplicable.
@@ -68,6 +84,30 @@ func runStateRenderTests() throws {
     store.printLUTPath = validLUT.path
     precondition(store.usesPrintLUT && !store.usesBuiltInPrintModel && !store.usesICCPrintModel,
                  "a loaded .cube selects LUT controls and disables built-in Print Contrast")
+    precondition(rolloff.allSatisfy(menus.validateMenuItem) && !span.contains(where: menus.validateMenuItem))
+    for (index, choice) in Paper.rolloffChoices.enumerated() {
+        menus.setRolloff(rolloff[index])
+        precondition(store.highlightRolloff == choice.value && Paper.kneeHigh == choice.value)
+        precondition(rolloff.filter { $0.state == .on } == [rolloff[index]])
+    }
+    menus.setRolloff(rolloff[1])
+    store.newCurve = false
+    precondition(!rolloff.contains(where: menus.validateMenuItem))
+    store.newCurve = true
+    let positiveICC = root.appendingPathComponent("positive.icc")
+    try PrintModelTests.iccFixture().write(to: positiveICC)
+    store.iccPath = positiveICC.path
+    precondition(store.usesICCPrintModel && !store.usesPrintLUT && Paper.printLUT == nil)
+    precondition(store.printLUTPath.isEmpty && defaults.string(forKey: "printLUT") == "")
+    precondition(PrintSelection.saved.iccPath == positiveICC.path)
+    store.printLUTPath = validLUT.path
+    precondition(store.usesPrintLUT && Paper.outputICC == nil && store.iccPath.isEmpty)
+    precondition(PrintSelection.saved.lutPath == validLUT.path)
+    let negativeICC = root.appendingPathComponent("negative.icc")
+    try PrintModelTests.iccFixture(inverting: true).write(to: negativeICC)
+    store.iccPath = negativeICC.path
+    precondition(store.usesBuiltInPrintModel && store.status.contains("inverts negatives"))
+    precondition(span.allSatisfy(menus.validateMenuItem) && !rolloff.contains(where: menus.validateMenuItem))
     store.printLUTPath = ""
 
     // A saved legacy preference remains an explicit choice; a missing value
@@ -85,9 +125,31 @@ func runStateRenderTests() throws {
 
     store.frames = (0..<3).map { FrameItem(url: root.appendingPathComponent("old_\($0).ntg.tif")) }
     store.selected = 2
-    store.mutate { $0.cyan = 4 }
-    precondition(store.canUndo)
-    precondition(store.closeRoll())
+    store.mutate {
+        $0.cyan = 4
+        $0.autoYellow = 0.5
+        $0.density = -2
+        $0.high = .soft2
+        $0.shadow = .hard2
+        $0.gradation = 2
+        $0.quarterTurns = 1
+    }
+    let initial = store.current!.edit
+    store.bump(cyan: -initial.cyan)
+    precondition(store.current!.edit.cyan == 0 && store.current!.edit.autoYellow == initial.autoYellow)
+    store.undo()
+    precondition(store.current!.edit == initial)
+    store.resetPrinterLights()
+    let toneOnly = store.current!.edit
+    precondition(!toneOnly.hasPrinterChanges && toneOnly.hasToneChanges && toneOnly.quarterTurns == 1)
+    store.resetTone()
+    precondition(!store.current!.edit.hasToneChanges && store.current!.edit.summary() == "90°")
+    store.undo()
+    precondition(store.current!.edit == toneOnly)
+    store.undo()
+    precondition(store.current!.edit == initial)
+    store.toggleFocus()
+    precondition(store.closeRoll() && !store.focusMode)
     store.frames = [FrameItem(url: root.appendingPathComponent("new.ntg.tif"))]
     store.undo(); store.redo()
     precondition(!store.canUndo && store.frames[0].edit.isNeutral)

@@ -82,6 +82,11 @@ struct InvertEdgeTestRunner {
     static func main() throws {
         // Preserve the completed checks in tool/CI logs if a later assertion traps.
         setbuf(stdout, nil)
+        if CommandLine.arguments.dropFirst().contains("--raw-only") {
+            do { try RawWorkflowTests().run() }
+            catch { fail(error.localizedDescription) }
+            return
+        }
         let tests = InvertEdgeTests()
         tests.testBorderWithEmptyGreenOrBlueSamples()
         tests.testOrdinaryBorderRemainsDetected()
@@ -94,5 +99,10 @@ struct InvertEdgeTestRunner {
         try runExportDialogTests()
         try runExportPatternTests()
         try RecentRollTests().run()
+        try SourceWorkflowTests().run()
+        try PrintModelTests().run()
+        if let binary = ProcessInfo.processInfo.environment["HORIZON_TEST_CLI"] {
+            try CommandLineTests(binary: URL(fileURLWithPath: binary)).run()
+        }
     }
 }

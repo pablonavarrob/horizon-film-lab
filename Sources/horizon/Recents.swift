@@ -1,22 +1,5 @@
 import SwiftUI
 
-// ============================== DEV-RECENT ==============================
-// Recently opened rolls, in the machine's own order-list idiom: a teal caption
-// bar over a sunken white field, numbered rows, alternating row tint.
-//
-// Recorded in ONE place, `RollStore.accept(_:)`, because that is the single
-// funnel every route already goes through -- Open Roll, New Roll and the
-// drag-and-drop handler all call it. Hook anywhere else and one of the three
-// silently stops recording.
-//
-// Paths, not bookmarks: the app is not sandboxed, so a path is enough. If it is
-// ever sandboxed this needs NSURL bookmark data, and so does drag-and-drop.
-//
-// TO REMOVE: grep DEV-RECENT. This file, the `recents` property and its call in
-// `accept`, the `RecentRolls` row in ContentView's EmptyState, and the Open
-// Recent submenu in main.swift.
-// =======================================================================
-
 /// A read-only snapshot for one recent roll. Loading never creates a workspace
 /// or metadata sidecar; a corrupt sidecar stays untouched and is represented as
 /// unavailable so the list cannot mistake it for newly empty metadata.
@@ -81,25 +64,32 @@ struct RecentRoll: Identifiable {
 
 extension RollStore {
     private nonisolated static let recentsKey = "recentRolls"
-    /// Keep eight recent orders; the panel scrolls after five visible rows.
+    /// Keep eight recent orders; the panel scrolls after four visible rows.
     private nonisolated static let recentsMax = 8
+
+    private nonisolated static var recentPaths: [String] {
+        UserDefaults.standard.stringArray(forKey: recentsKey) ?? []
+    }
+
+    /// Unavailable drives still count when deciding whether the list can be cleared.
+    var hasRecentHistory: Bool { !Self.recentPaths.isEmpty }
+
+    func clearRecents() {
+        UserDefaults.standard.removeObject(forKey: Self.recentsKey)
+        recents = []
+    }
 
     /// Folders opened before, newest first, filtered to ones still on disk.
     ///
-    /// `nonisolated` because the File menu is built before the actor exists;
-    /// UserDefaults and FileManager are both safe off the main actor. Filtered on
-    /// READ, not pruned on write, so a folder on an unmounted volume comes back
-    /// when it is mounted again rather than being forgotten.
-    /// PRUNES AS IT READS. It filtered dead paths out of the returned list but
-    /// left them in storage, so they accumulated forever and any consumer reading
-    /// UserDefaults directly still saw them.
+    /// Leave unavailable paths in preferences so rolls on disconnected
+    /// volumes return to the list when the drive is mounted.
     nonisolated static func loadRecents() -> [URL] {
-        let stored = UserDefaults.standard.stringArray(forKey: recentsKey) ?? []
-        let live = stored.filter { FileManager.default.fileExists(atPath: $0) }
-        if live.count != stored.count {
-            UserDefaults.standard.set(live, forKey: recentsKey)
+        recentPaths.compactMap { path in
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true)
         }
-        return live.map { URL(fileURLWithPath: $0) }
     }
 
     /// Recent list snapshots keep metadata reads out of SwiftUI body updates.
@@ -107,21 +97,11 @@ extension RollStore {
         loadRecents().map(RecentRoll.init(url:))
     }
 
-    /// Drop one roll from the list, by resolved path so it matches however the
-    /// folder was reached. Used when an entry turns out to be gone.
-    nonisolated static func forgetRecent(_ dir: URL) {
-        let key = dir.standardizedFileURL.resolvingSymlinksInPath().path
-        let kept = (UserDefaults.standard.stringArray(forKey: recentsKey) ?? [])
-            .filter { URL(fileURLWithPath: $0).standardizedFileURL
-                          .resolvingSymlinksInPath().path != key }
-        UserDefaults.standard.set(kept, forKey: recentsKey)
-    }
-
     /// Newest first, de-duplicated by resolved path so the same folder reached
     /// two ways -- dropped once, picked once -- does not appear twice.
     func recordRecent(_ dir: URL) {
         let key = dir.standardizedFileURL.resolvingSymlinksInPath().path
-        var paths = UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []
+        var paths = Self.recentPaths
         paths.removeAll {
             URL(fileURLWithPath: $0).standardizedFileURL
                 .resolvingSymlinksInPath().path == key
@@ -136,107 +116,93 @@ extension RollStore {
     }
 }
 
-/// The idle window's recent list. Always present, empty or not: the machine's
-/// order list is a fixture of the screen, and a panel that appears from nowhere
-/// on the second launch reads as a glitch.
+/// Open a roll or edit its metadata without loading any previews.
 struct RecentRolls: View {
     @ObservedObject var store: RollStore
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Caption bar, as on every list panel in the machine.
-            HStack(spacing: 6) {
-                Text("RECENT ORDERS")
-                    .font(FUI.label(true))
-                    .foregroundStyle(.white)
+        VStack(spacing: 9) {
+            HStack(spacing: 8) {
+                SectionTitle("Recent orders")
+                if !store.recents.isEmpty {
+                    Text("\(store.recents.count)").font(FUI.digits).foregroundStyle(FUI.muted)
+                }
                 Spacer()
-                Text("\(store.recents.count)")
-                    .font(FUI.small())
-                    .foregroundStyle(.white.opacity(0.75))
+                if store.hasRecentHistory {
+                    Button("Clear…") { store.confirmClearRecents() }
+                        .buttonStyle(ToolKey(height: 24))
+                        .disabled(!store.canManageRecents)
+                        .accessibilityLabel("Clear recent folders")
+                        .help("Clear the recent list without deleting any files")
+                }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(FUI.tealRule)
-
+            .frame(height: 24)
+            FUI.rule.frame(height: 1)
             if store.recents.isEmpty {
-                Text("no orders yet")
-                    .font(FUI.small())
-                    .foregroundStyle(FUI.ink.opacity(0.4))
-                    .frame(height: 22)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.white)
+                VStack(spacing: 12) {
+                    Image(systemName: "film").font(.system(size: 26, weight: .light))
+                    Text(store.hasRecentHistory ? "Recent folders are currently unavailable."
+                                                : "Rolls you open will appear here.")
+                        .font(FUI.label())
+                }
+                .foregroundStyle(FUI.muted)
+                .frame(maxWidth: .infinity, minHeight: 138)
             } else {
-                ScrollView(.vertical) {
+                ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(store.recents.enumerated()), id: \.element.id) { i, roll in
-                            Row(index: i + 1, roll: roll, store: store)
-                                .background(i % 2 == 0 ? Color.white : FUI.hex(0xF0F0F0))
+                        ForEach(store.recents) { roll in
+                            Row(roll: roll, store: store)
                         }
                     }
                 }
-                .frame(height: CGFloat(min(store.recents.count, 5) * 32))
+                .frame(maxHeight: CGFloat(min(store.recents.count, 4) * 48))
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .frame(width: 560)
-        .overlay(Rectangle().strokeBorder(FUI.outline.opacity(0.55), lineWidth: 1))
-        .bevel(up: false)
         .onAppear { store.refreshRecents() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            store.refreshRecents()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+            store.refreshRecents()
+        }
     }
 
     private struct Row: View {
-        let index: Int
         let roll: RecentRoll
         @ObservedObject var store: RollStore
-        @State private var hot = false
+        @State private var hovered = false
 
         var body: some View {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button { store.accept(roll.url) } label: {
-                    HStack(spacing: 6) {
-                        Text("\(index)")
-                            .font(FUI.small())
-                            .foregroundStyle(FUI.ink.opacity(0.5))
-                            .frame(width: 14, alignment: .trailing)
-                        Text(roll.title)
-                            .font(FUI.label())
-                            .foregroundStyle(FUI.ink)
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                        if !roll.subtitle.isEmpty {
-                            Text("·")
-                                .font(FUI.small())
-                                .foregroundStyle(FUI.ink.opacity(0.38))
-                            Text(roll.subtitle)
-                                .font(FUI.small())
-                                .foregroundStyle(FUI.ink.opacity(0.5))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .help(roll.subtitle)
+                    HStack(spacing: 12) {
+                        RollFolder()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(roll.title).font(FUI.label(true))
+                            if !roll.subtitle.isEmpty {
+                                Text(roll.subtitle).font(FUI.small()).foregroundStyle(FUI.muted)
+                            }
                         }
+                        .lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(roll.tooltip)
-
                 Button { store.editRecentMetadata(roll.url) } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(FUI.ink.opacity(0.65))
-                        .frame(width: 22, height: 24)
-                        .contentShape(Rectangle())
+                    Image(systemName: "pencil").font(.system(size: 14, weight: .medium))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ToolKey())
                 .accessibilityLabel("Edit metadata for \(roll.title)")
-                .disabled(!store.canEditRecentMetadata)
+                .disabled(!store.canManageRecents)
                 .help("Edit photographic metadata")
             }
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .background(hot ? FUI.tealRule.opacity(0.12) : .clear)
-            .onHover { hot = $0 }
+            .padding(.horizontal, 8).frame(height: 48)
+            .background(hovered ? FUI.teal.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .onHover { hovered = $0 }
         }
     }
 }

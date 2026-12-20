@@ -10,11 +10,15 @@ export HORIZON_TEST_TMP="$test_dir"
 # Exclude only the GUI entry point; the regression runner supplies its own.
 sources=()
 for source in Sources/horizon/*.swift; do
-  if [[ "$source" != */main.swift ]]; then sources+=("$source"); fi
+  if [[ "$source" != */main.swift ]]; then sources+=("$PWD/$source"); fi
 done
 tests=()
-for test_source in Tests/*.swift; do tests+=("$test_source"); done
-swiftc -O -g -module-cache-path "$test_dir/module-cache" \
-  "${sources[@]}" "${tests[@]}" \
-  -o "$test_dir/invert-edge-tests"
-"$test_dir/invert-edge-tests"
+for test_source in Tests/*.swift; do tests+=("$PWD/$test_source"); done
+# The debug linker can emit module sidecars in its working directory.
+(
+  cd "$test_dir"
+  swiftc -O -whole-module-optimization -g -module-cache-path "$test_dir/module-cache" \
+    "${sources[@]}" "${tests[@]}" \
+    -o "$test_dir/invert-edge-tests"
+)
+"$test_dir/invert-edge-tests" "$@"

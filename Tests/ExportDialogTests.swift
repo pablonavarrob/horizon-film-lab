@@ -25,30 +25,30 @@ func runExportDialogTests() throws {
     let destinations = ExportDraft(metadata: metadata, parent: parent,
         originalNames: originalNames, wantTIFF: true, wantJPEG: false,
         cropExport: false, frameNumbers: [29])
-    destinations.folderChoice = 0
+    destinations.folderChoice = .chosen
     precondition(destinations.request.destination.standardizedFileURL.path
                  == parent.standardizedFileURL.path)
     precondition(destinations.request.subfolderName == nil)
-    precondition(destinations.problem == nil)
-    destinations.folderChoice = 1
+    precondition(destinations.check.problem == nil)
+    destinations.folderChoice = .rollTitle
     let rollFolder = parent.appendingPathComponent("Valencia", isDirectory: true)
     precondition(destinations.request.destination.standardizedFileURL.path
                  == rollFolder.standardizedFileURL.path)
     precondition(destinations.request.subfolderName == "Valencia")
-    precondition(destinations.problem == nil)
-    destinations.folderChoice = 2
+    precondition(destinations.check.problem == nil)
+    destinations.folderChoice = .custom
     destinations.customFolder = "Proof Prints"
     let customFolder = parent.appendingPathComponent("Proof Prints", isDirectory: true)
     precondition(destinations.request.destination.standardizedFileURL.path
                  == customFolder.standardizedFileURL.path)
-    precondition(destinations.problem == nil)
+    precondition(destinations.check.problem == nil)
 
     // Invalid custom folder input reports a problem and becomes valid as soon
     // as the user supplies a usable value.
     destinations.customFolder = "   "
-    precondition(destinations.problem != nil)
+    precondition(destinations.check.problem != nil)
     destinations.customFolder = "Recovered Folder"
-    precondition(destinations.problem == nil)
+    precondition(destinations.check.problem == nil)
     precondition(destinations.request.destination.lastPathComponent == "Recovered Folder")
 
     // Format and crop controls flow into the immutable request; selected-only
@@ -67,19 +67,40 @@ func runExportDialogTests() throws {
         for: destinations.request.frameNumber(at: 0), originalName: originalNames[0])
     precondition(selectedStem == "Valencia_029", selectedStem)
 
+    precondition(destinations.selection == "Frame 29")
+    let missingNumbers = ExportDraft(metadata: metadata, parent: parent,
+        originalNames: originalNames, wantTIFF: true, wantJPEG: false, cropExport: false, frameNumbers: [])
+    precondition(missingNumbers.example == "—" && missingNumbers.check.problem != nil)
+
+    // A changed location preserves the draft and invalidates the old check.
+    let previous = destinations.check
+    destinations.changeLocation(to: nil)
+    precondition(destinations.check == previous, "Cancelling Change must keep every choice")
+    let newParent = root.appendingPathComponent("new-location", isDirectory: true)
+    destinations.changeLocation(to: newParent)
+    precondition(destinations.check != previous && destinations.check.problem != nil)
+    try FileManager.default.createDirectory(at: newParent, withIntermediateDirectories: true)
+    precondition(destinations.check.problem == nil)
+    precondition(destinations.request.subfolderName == "Recovered Folder")
+    precondition(destinations.example == "Valencia_029.jpg" && destinations.cropExport)
+    precondition(destinations.request.destination.deletingLastPathComponent().path == newParent.path)
+    precondition(!FileManager.default.fileExists(atPath: destinations.request.destination.path))
+    destinations.changeLocation(to: parent)
+    precondition(destinations.check == previous)
+
     // Turning both formats off blocks export, and restoring one recovers
     // without creating the selected destination folder as a side effect.
     let recoveredFolder = parent.appendingPathComponent("Recovered Folder", isDirectory: true)
     destinations.wantJPEG = false
-    precondition(destinations.problem != nil)
+    precondition(destinations.check.problem != nil)
     precondition(!FileManager.default.fileExists(atPath: recoveredFolder.path))
     destinations.wantJPEG = true
-    precondition(destinations.problem == nil)
+    precondition(destinations.check.problem == nil)
     precondition(!FileManager.default.fileExists(atPath: recoveredFolder.path))
 
     // An existing filename blocks export, but changing the pattern clears the
     // error without changing or deleting the existing photograph.
-    destinations.folderChoice = 0
+    destinations.folderChoice = .chosen
     destinations.wantTIFF = true
     destinations.wantJPEG = false
     destinations.cropExport = false
@@ -87,9 +108,13 @@ func runExportDialogTests() throws {
     let collision = parent.appendingPathComponent("Valencia_029.tif")
     try Data("existing export".utf8).write(to: collision)
     let oldExport = try Data(contentsOf: collision)
-    precondition(destinations.problem != nil)
+    let conflict = destinations.check
+    precondition(conflict.problem?.contains("already exists") == true)
+    destinations.changeLocation(to: newParent)
+    precondition(destinations.check.problem == nil && conflict.problem != nil)
+    destinations.changeLocation(to: parent)
     destinations.filenamePattern = "{roll}_{frame:03}_{original}"
-    precondition(destinations.problem == nil)
+    precondition(destinations.check.problem == nil)
     precondition(tryData(contentsOf: collision) == oldExport)
 
     // An invalid roll title must remain an invalid subfolder request. It must
@@ -99,8 +124,8 @@ func runExportDialogTests() throws {
     let invalid = ExportDraft(metadata: RollMetadata(title: ".."), parent: invalidParent,
         originalNames: ["frame.tif"], wantTIFF: true, wantJPEG: false,
         cropExport: false, frameNumbers: [1])
-    precondition(invalid.folderChoice == 1)
-    precondition(invalid.problem != nil)
+    precondition(invalid.folderChoice == .rollTitle)
+    precondition(invalid.check.problem != nil)
     precondition(invalid.request.subfolderName == "..")
     precondition(invalid.request.destination.standardizedFileURL.path
                  != invalidParent.standardizedFileURL.path)
@@ -133,10 +158,12 @@ func runExportDialogTests() throws {
     let exportDraft = ExportDraft(metadata: metadata, parent: parent,
         originalNames: frameNames, wantTIFF: true, wantJPEG: true,
         cropExport: false, frameNumbers: [29])
-    exportDraft.folderChoice = 2
+    exportDraft.folderChoice = .custom
     exportDraft.customFolder = "Delivered Roll"
     exportDraft.filenamePattern = "{roll}_{frame:03}"
-    precondition(exportDraft.problem == nil, exportDraft.problem ?? "")
+    precondition(exportDraft.check.problem == nil, exportDraft.check.problem ?? "")
+    precondition(exportDraft.example == "Valencia_029.tif  ·  Valencia_029.jpg")
+    precondition(exportDraft.summary.hasPrefix("2 files"))
     let request = exportDraft.request
     let destination = try request.prepareDestination(originalNames: frameNames)
     let stem = try request.checkedStem(for: request.frameNumber(at: 0),

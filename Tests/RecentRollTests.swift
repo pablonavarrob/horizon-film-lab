@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Covers recent-order metadata snapshots without starting SwiftUI or touching
 /// the user's recent-roll preferences.
@@ -93,9 +93,7 @@ final class RecentRollTests {
 
     @MainActor
     private func metadataOnlySavesPreserveActiveAndLegacyWorkspaces(in root: URL) throws {
-        // saveRecentMetadata refreshes the in-memory list, whose loader may
-        // prune missing paths. Preserve the user's exact preference value so
-        // this regression test never leaves recent-order defaults changed.
+        // Simulate a disconnected volume and restore the exact previous setting.
         let defaults = UserDefaults.standard
         let recentKey = "recentRolls"
         let originalRecentValue = defaults.object(forKey: recentKey)
@@ -106,6 +104,21 @@ final class RecentRollTests {
                 defaults.removeObject(forKey: recentKey)
             }
         }
+
+        let missing = root.appendingPathComponent("mount-later", isDirectory: true)
+        defaults.set([missing.path], forKey: recentKey)
+        let store = RollStore()
+        let menus = AppMenus(store: store)
+        let menu = NSMenu(title: "Open Recent")
+        menus.menuNeedsUpdate(menu)
+        precondition(store.recents.isEmpty && store.hasRecentHistory)
+        let clear = menu.items.last!
+        precondition(clear.action == #selector(AppMenus.clearRecents) && menus.validateMenuItem(clear))
+        store.clearRecents()
+        try FileManager.default.createDirectory(at: missing, withIntermediateDirectories: true)
+        precondition(RollStore.loadRecents().isEmpty, "a cleared offline entry must not reappear")
+        defaults.set([missing.path], forKey: recentKey)
+        precondition(RollStore.loadRecents().map { $0.path } == [missing.path])
 
         let activeCaptures = root.appendingPathComponent("active-roll", isDirectory: true)
         let otherCaptures = root.appendingPathComponent("other-roll", isDirectory: true)
@@ -136,7 +149,6 @@ final class RecentRollTests {
         let otherCacheFile = otherWorkspace.cache.appendingPathComponent("master.tif")
         try otherCache.write(to: otherCacheFile)
 
-        let store = RollStore()
         store.workspace = activeWorkspace
         store.rollMetadata = originalActiveMetadata
         let frame = FrameItem(url: activeCacheFile)
@@ -145,6 +157,30 @@ final class RecentRollTests {
         originalEdit.density = 3
         frame.edit = originalEdit
         store.frames = [frame]
+
+        let unavailable = root.appendingPathComponent("unmounted")
+        defaults.set([unavailable.path, otherCaptures.path], forKey: recentKey)
+        store.recordRecent(activeCaptures)
+        store.recordRecent(activeCaptures)
+        menus.menuNeedsUpdate(menu)
+        precondition(store.recents.map(\.title) == ["active-roll", "other-roll"])
+        precondition(menu.items.prefix(2).map(\.keyEquivalent) == ["1", "2"])
+        precondition(menu.items.last?.action == #selector(AppMenus.clearRecents))
+        store.clearRecents()
+        menus.menuNeedsUpdate(menu)
+        precondition(!store.hasRecentHistory && store.recents.isEmpty)
+        precondition(defaults.object(forKey: recentKey) == nil && RollStore.loadRecentOrders().isEmpty)
+        precondition(menu.items.count == 1 && !menu.items[0].isEnabled && !menus.validateMenuItem(clear))
+        precondition(store.current === frame && frame.edit == originalEdit)
+        precondition(store.workspace?.captures == activeWorkspace.captures)
+        precondition(store.rollMetadata == originalActiveMetadata)
+        try assertData(activeWorkspace.edits, equals: activeEdits)
+        try assertData(activeWorkspace.session, equals: activeSession)
+        try assertData(activeCacheFile, equals: activeCache)
+        let untouched = try RollPersistence.loadMetadata(from: activeWorkspace.metadata)
+        precondition(untouched == originalActiveMetadata)
+        store.recordRecent(otherCaptures)
+        precondition(store.recents.map(\.title) == ["other-roll"])
 
         let changedOtherMetadata = RollMetadata(title: "Other order revised", stock: "Portra 400",
                                                 filmCamera: "Leica M6", photographDate: "2026-09-28")
@@ -225,6 +261,7 @@ final class RecentRollTests {
         let looseMaster = looseCaptures.appendingPathComponent("scan_001.ntg.tif")
         try Data("test master placeholder".utf8).write(to: looseMaster)
         store.openLoose(looseCaptures)
+        precondition(!store.canReinvertRoll && !store.canReinvertFrame)
         precondition(store.workspace?.captures.standardizedFileURL.path
                      == looseCaptures.standardizedFileURL.path)
         precondition(store.rollMetadata == looseMetadata,

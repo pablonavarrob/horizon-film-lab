@@ -71,8 +71,9 @@ enum ExportNaming {
     }
 }
 
-struct ExportRequest {
+struct ExportRequest: Equatable, Sendable {
     let parentDestination: URL
+    let captureFolder: URL?
     let subfolderName: String?
     let filenamePattern: String
     let wantTIFF: Bool
@@ -85,7 +86,8 @@ struct ExportRequest {
 
     init(parentDestination: URL, subfolderName: String?, filenamePattern: String,
          wantTIFF: Bool, wantJPEG: Bool, cropExport: Bool, metadata: RollMetadata,
-         frameNumbers: [Int]? = nil) {
+         frameNumbers: [Int]? = nil, captureFolder: URL? = nil) {
+        self.captureFolder = captureFolder
         self.parentDestination = parentDestination; self.subfolderName = subfolderName
         self.filenamePattern = filenamePattern; self.wantTIFF = wantTIFF
         self.wantJPEG = wantJPEG; self.cropExport = cropExport
@@ -97,14 +99,6 @@ struct ExportRequest {
         return parentDestination
     }
 
-    /// `frame` is one-based in both the filename and the API.
-    func stem(for frame: Int, originalName: String) -> String {
-        // The dialog and prepareDestination validate every stem first. A bad
-        // pattern cannot get this far; keeping this nonthrowing eases export jobs.
-        (try? ExportNaming.stem(pattern: filenamePattern, metadata: metadata,
-                                frame: frame, originalName: originalName)) ?? "frame_\(frame)"
-    }
-
     func checkedStem(for frame: Int, originalName: String) throws -> String {
         try ExportNaming.stem(pattern: filenamePattern, metadata: metadata,
                               frame: frame, originalName: originalName)
@@ -112,7 +106,10 @@ struct ExportRequest {
 
     func frameNumber(at index: Int) -> Int { frameNumbers?[index] ?? index + 1 }
 
-    func validateOutputs(originalNames: [String]) throws {
+    /// Validate the complete batch before creating any output. Return the
+    /// exact names that passed validation so the writer never needs a fallback.
+    @discardableResult
+    func validateOutputs(originalNames: [String]) throws -> [String] {
         guard wantTIFF || wantJPEG else {
             throw ExportNaming.Problem(message: "Choose TIFF, JPEG, or both.")
         }
@@ -126,6 +123,9 @@ struct ExportRequest {
             }
         }
         if let subfolderName {
+            guard !subfolderName.isEmpty else {
+                throw ExportNaming.Problem(message: "Enter a name for the export folder.")
+            }
             let checked = try ExportNaming.safeComponent(subfolderName, label: "export folder name")
             guard checked == subfolderName else {
                 throw ExportNaming.Problem(message: "The export folder name contains unsupported characters.")
@@ -135,19 +135,30 @@ struct ExportRequest {
         var parentIsDirectory: ObjCBool = false
         guard fm.fileExists(atPath: parentDestination.path, isDirectory: &parentIsDirectory),
               parentIsDirectory.boolValue else {
-            throw ExportNaming.Problem(message: "The chosen export location is no longer available.")
+            throw ExportNaming.Problem(message: "The export location is unavailable. Choose another folder.")
         }
         var destinationIsDirectory: ObjCBool = false
         if fm.fileExists(atPath: destination.path, isDirectory: &destinationIsDirectory),
            !destinationIsDirectory.boolValue {
             throw ExportNaming.Problem(message: "The export folder name is already used by a file.")
         }
+        if wantTIFF, let captureFolder {
+            try Self.checkPhotographFolder(destination, captures: captureFolder)
+        }
+        let target = destinationIsDirectory.boolValue ? destination : parentDestination
+        guard fm.isWritableFile(atPath: target.path) else {
+            throw ExportNaming.Problem(message: "Cannot write to \(target.lastPathComponent). Choose another folder.")
+        }
+        var stems: [String] = []
         var seen = Set<String>()
-        let existing: Set<String> = Set(((try? fm.contentsOfDirectory(atPath: destination.path)) ?? [])
-            .map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) })
+        let filenames = destinationIsDirectory.boolValue
+            ? try fm.contentsOfDirectory(atPath: destination.path) : []
+        let existing = Set(filenames.map {
+            $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        })
         for (index, originalName) in originalNames.enumerated() {
-            let name = try ExportNaming.stem(pattern: filenamePattern, metadata: metadata,
-                                             frame: frameNumber(at: index), originalName: originalName)
+            let name = try checkedStem(for: frameNumber(at: index), originalName: originalName)
+            stems.append(name)
             for ext in [wantTIFF ? "tif" : nil, wantJPEG ? "jpg" : nil].compactMap({ $0 }) {
                 let filename = "\(name).\(ext)"
                 let key = filename.folding(options: [.caseInsensitive, .diacriticInsensitive],
@@ -160,13 +171,27 @@ struct ExportRequest {
                 }
             }
         }
+        return stems
+    }
+
+    /// A TIFF or PNG in this directory would become another negative on reopen.
+    static func checkPhotographFolder(_ destination: URL, captures: URL) throws {
+        let output = destination.standardizedFileURL.resolvingSymlinksInPath()
+        let source = captures.standardizedFileURL.resolvingSymlinksInPath()
+        if output.path == source.path {
+            throw ExportNaming.Problem(message: "This is the capture folder. Choose a subfolder so exports stay separate from negatives.")
+        }
     }
 
     /// Validates all names before creating the optional subfolder.
     func prepareDestination(originalNames: [String]) throws -> URL {
-        try validateOutputs(originalNames: originalNames)
-        try FileManager.default.createDirectory(at: destination,
-                                                withIntermediateDirectories: true)
+        _ = try prepareOutputs(originalNames: originalNames)
         return destination
+    }
+
+    func prepareOutputs(originalNames: [String]) throws -> [String] {
+        let stems = try validateOutputs(originalNames: originalNames)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        return stems
     }
 }
